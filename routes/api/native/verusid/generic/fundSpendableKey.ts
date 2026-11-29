@@ -262,7 +262,7 @@ export const preflightGiftCardFunding = async (
 
 // sendcurrency queues an operation, so its txid is only known once the operation finishes.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const waitForOperationTxid = async (api: any, opid: string): Promise<string> => {
+export const waitForOperationTxid = async (api: any, opid: string): Promise<string> => {
   for (let i = 0; i < OPERATION_POLL_LIMIT; i++) {
     const [operation] = await api.native.callDaemon(ROOT_SYSTEM_NAME, 'z_getoperationstatus', [
       [opid],
@@ -276,7 +276,7 @@ const waitForOperationTxid = async (api: any, opid: string): Promise<string> => 
     await new Promise(resolve => setTimeout(resolve, OPERATION_POLL_MS));
   }
 
-  throw new Error(`Operation ${opid} is still running. Check its status before funding again.`);
+  throw new Error(`Operation ${opid} is still running. Check its status before trying again.`);
 };
 
 export const broadcastGiftCardFunding = async (
