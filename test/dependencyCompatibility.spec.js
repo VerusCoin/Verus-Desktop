@@ -1,6 +1,7 @@
 const assert = require("assert");
 const http = require("http");
 const { describe, it } = require("node:test");
+const { createRequire } = require("node:module");
 const axios = require("axios");
 const systeminformation = require("systeminformation");
 const { DOMParser } = require("@xmldom/xmldom");
@@ -27,6 +28,29 @@ const readRequestBody = async (request) => {
 };
 
 describe("security dependency compatibility", () => {
+  it("signs and recovers a BridgeKeeper EIP-1559 transaction offline", async () => {
+    const keeperRequire = createRequire(require.resolve("verus_bridgekeeper"));
+    const Web3 = keeperRequire("web3");
+    const { accounts } = new Web3().eth;
+    const account = accounts.create();
+    const { rawTransaction } = await account.signTransaction({
+      chainId: 1337, networkId: 1337, nonce: 0, to: account.address, value: 0,
+      gas: 21000, maxFeePerGas: "2", maxPriorityFeePerGas: "1",
+    });
+
+    assert.strictEqual(accounts.recoverTransaction(rawTransaction), account.address);
+  });
+
+  it("signs and verifies a legacy Bitcoin message", () => {
+    const { ECPair } = require("bitgo-utxo-lib");
+    const bitcoinMessage = require("bitcoinjs-message");
+    const key = ECPair.makeRandom();
+    const message = "Desktop signing compatibility test";
+    const signature = bitcoinMessage.sign(message, key.getPrivateKeyBuffer(), key.compressed);
+
+    assert.strictEqual(bitcoinMessage.verify(message, key.getAddress(), signature), true);
+  });
+
   it("preserves the Axios APIs used by RPC, downloads, and callbacks", async () => {
     let redirectedAuthorization;
     const redirectTarget = http.createServer((request, response) => {
