@@ -6,6 +6,7 @@ const {
 } = require('verus-typescript-primitives');
 const {ROOT_SYSTEM_NAME} = require('./utils/constants/dev_options');
 const {SUPPORTED_V1_DLS, CALLBACK_HOST} = require('./utils/constants/supported_dls');
+const {assertRootSystem} = require('./utils/genericRequest');
 
 module.exports = api => {
   api.dlhandler = urlstring => {
@@ -68,11 +69,7 @@ module.exports = api => {
       const {chainTicker, uri} = req.body;
 
       try {
-        if (chainTicker !== ROOT_SYSTEM_NAME) {
-          throw new Error(
-            `This spendable key is for ${chainTicker}, but Verus Desktop is using ${ROOT_SYSTEM_NAME}.`
-          );
-        }
+        assertRootSystem(chainTicker, 'spendable key');
 
         res.send(
           JSON.stringify({

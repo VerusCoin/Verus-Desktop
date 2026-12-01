@@ -1,6 +1,3 @@
-import {randomBytes} from 'crypto';
-import {promisify} from 'util';
-
 import {entropyToMnemonic} from 'bip39';
 import {
   GenericRequest,
@@ -8,16 +5,16 @@ import {
   SpendableKeyDetailsOrdinalVDXFObject,
 } from 'verus-typescript-primitives';
 
-import {ENTROPY_LEN, saltedEncrypt} from './unlockSpendableKey';
+import {assertRootSystem} from '../../../utils/genericRequest';
+
+import {ENTROPY_LEN, randomBytesAsync, saltedEncrypt} from './spendableKeyHelpers';
 
 // dev_options.ts uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const {IS_TESTNET, ROOT_SYSTEM_NAME} = require('../../../utils/constants/dev_options');
+const {IS_TESTNET} = require('../../../utils/constants/dev_options');
 
 // Mobile's SEED_DETAILS_ENCRYPTION_ITERS_LOW, used for the gift cards it creates.
 const GIFT_CARD_KDF_ITERS = 100000;
-
-const randomBytesAsync = promisify(randomBytes);
 
 // Mobile's buildSeedDetails for a spendable key, encrypted when a password is given.
 const buildSpendableKeyDetails = async (
@@ -76,11 +73,7 @@ export default (api: any) => {
       const {chainTicker, password} = req.body;
 
       try {
-        if (chainTicker !== ROOT_SYSTEM_NAME) {
-          throw new Error(
-            `This spendable key is for ${chainTicker}, but Verus Desktop is using ${ROOT_SYSTEM_NAME}.`
-          );
-        }
+        assertRootSystem(chainTicker, 'spendable key');
 
         res.send(
           JSON.stringify({

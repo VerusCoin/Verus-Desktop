@@ -22,6 +22,7 @@ import {
 } from 'verus-typescript-primitives';
 
 import {pushMessage} from '../../../ipc/ipc';
+import {parseGenericRequestHex} from '../../utils/genericRequest';
 import {
   bindRedirectToRequest,
   CALLBACK_MAX_BYTES,
@@ -232,16 +233,6 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const requestFingerprint = (request: any): string =>
     createHash('sha256').update(new LoginConsentRequest(request).toBuffer()).digest('hex');
-
-  // The deeplink handler and the consent window pass generic requests as hex.
-  const parseGenericRequest = (hex: unknown): GenericRequest => {
-    if (typeof hex !== 'string') {
-      throw new Error('Generic request must be a hex string');
-    }
-    const request = new GenericRequest();
-    request.fromBuffer(Buffer.from(hex, 'hex'));
-    return request;
-  };
 
   // Prefixed so a generic request window can never match a v1 response in sign_response.
   const genericRequestFingerprint = (request: GenericRequest): string =>
@@ -512,7 +503,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     request: unknown
   ) =>
     beginRequestVerification(capability, () =>
-      genericRequestFingerprint(parseGenericRequest(request))
+      genericRequestFingerprint(parseGenericRequestHex(request))
     );
 
   api.loginConsentUi.beginProvisioningSigning = (
@@ -810,7 +801,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     }
 
     if (deeplink.id === GENERIC_REQUEST_DEEPLINK_VDXF_KEY.vdxfid) {
-      const request = parseGenericRequest(deeplink.data);
+      const request = parseGenericRequestHex(deeplink.data);
 
       return Object.freeze({
         version: 'v2',
@@ -827,7 +818,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     try {
       const target =
         deeplink.id === GENERIC_REQUEST_DEEPLINK_VDXF_KEY.vdxfid
-          ? genericProvisioningTarget(parseGenericRequest(deeplink.data))
+          ? genericProvisioningTarget(parseGenericRequestHex(deeplink.data))
           : loginProvisioningTarget(deeplink.data);
       if (target == null) return null;
 

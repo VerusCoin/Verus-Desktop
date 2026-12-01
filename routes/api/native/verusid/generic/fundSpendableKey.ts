@@ -1,21 +1,28 @@
 import {GenericRequest, SpendableKeyDetailsOrdinalVDXFObject} from 'verus-typescript-primitives';
 import {VerusdRpcInterface} from 'verusd-rpc-ts-client';
 
+import {assertRootSystem} from '../../../utils/genericRequest';
+
+import {
+  dryRunSendCurrency,
+  getCurrencyValueSats,
+  getRootRpc,
+  IdentityResult,
+  satsToCoins,
+  unwrapRpc,
+  waitForOperationTxid,
+} from './daemonHelpers';
 import {
   AddressUtxo,
   getCurrencyDisplay,
-  getCurrencyValueSats,
   getNativeBalance,
-  getSpendableKeyRpcs,
-  IdentityResult,
   isSpendableUtxo,
-  satsToCoins,
   SPENDABLE_KEY_CLAIM_FEE_SATS,
   SPENDABLE_KEY_CLAIM_IDENTITY_SWEEP_FEE_SATS,
   SPENDABLE_KEY_CLAIM_NON_NATIVE_FEE_SATS,
+  spendableKeyDetailsOrdinalToMnemonic,
   sumUtxoBalances,
-} from './discoverSpendableKeyClaims';
-import {spendableKeyDetailsOrdinalToMnemonic} from './unlockSpendableKey';
+} from './spendableKeyHelpers';
 
 // dev_options.ts uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -23,9 +30,6 @@ const {ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('../../../utils/constants/dev
 
 // Ported from Verus Mobile's src/utils/giftCard/giftCard.js (funding part), keeping its function
 // names. The wallet's transactions are built, signed and sent by Desktop's daemon.
-
-const OPERATION_POLL_MS = 500;
-const OPERATION_POLL_LIMIT = 240;
 
 interface FundingAmount {
   currency: string;
@@ -93,12 +97,10 @@ const getFundingCurrency = async (
     throw new Error(`Invalid amount for ${currency}.`);
   }
 
-  const currencyRes = await rpc.getCurrency(currency);
-
-  if (currencyRes.error) throw new Error(currencyRes.error.message);
+  const {currencyid} = unwrapRpc(await rpc.getCurrency(currency));
 
   return {
-    currencyId: currencyRes.result.currencyid,
+    currencyId: currencyid,
     currency,
     satoshis: getCurrencyValueSats(amount),
   };
@@ -110,10 +112,7 @@ const getFundingIdentity = async (
   cardAddress: string
 ): Promise<FundingIdentity> => {
   const identityRes = await rpc.getIdentity(identityAddress);
-
-  if (identityRes.error) throw new Error(identityRes.error.message);
-
-  const result = identityRes.result as IdentityResult & {canspendfor?: boolean};
+  const result = unwrapRpc(identityRes) as IdentityResult & {canspendfor?: boolean};
   const {identity} = result;
   const fullyQualifiedName = result.fullyqualifiedname || identityAddress;
 
@@ -130,10 +129,7 @@ const getFundingIdentity = async (
   }
 
   const utxosRes = await rpc.getAddressUtxos({addresses: [identityAddress], friendlynames: true});
-
-  if (utxosRes.error) throw new Error(utxosRes.error.message);
-
-  const utxos = (utxosRes.result ?? []) as AddressUtxo[];
+  const utxos = (unwrapRpc(utxosRes) ?? []) as AddressUtxo[];
   const currencies: FundingAmount[] = [];
 
   for (const [currencyId, satoshis] of sumUtxoBalances(ROOT_SYSTEM_ID, utxos).entries()) {
@@ -223,15 +219,11 @@ export const preflightGiftCardFunding = async (
   chainTicker: string,
   funding: GiftCardFunding
 ): Promise<FundingPlan> => {
-  if (chainTicker !== ROOT_SYSTEM_NAME) {
-    throw new Error(
-      `This spendable key is for ${chainTicker}, but Verus Desktop is using ${ROOT_SYSTEM_NAME}.`
-    );
-  }
+  assertRootSystem(chainTicker, 'spendable key');
 
   await verifyGiftCardAddresses(api, funding);
 
-  const {rpc} = getSpendableKeyRpcs(api);
+  const rpc = getRootRpc(api);
   const funds: FundingCurrency[] = [];
   const identities: FundingIdentity[] = [];
 
@@ -250,7 +242,7 @@ export const preflightGiftCardFunding = async (
 
   // Dry runs: the outputs as a template, and each identity update signed but not sent.
   if (outputs.length > 0) {
-    await api.native.callDaemon(ROOT_SYSTEM_NAME, 'sendcurrency', [source, outputs, 0, 0, true]);
+    await dryRunSendCurrency(api, source, outputs);
   }
 
   for (const identity of identities) {
@@ -258,25 +250,6 @@ export const preflightGiftCardFunding = async (
   }
 
   return plan;
-};
-
-// sendcurrency queues an operation, so its txid is only known once the operation finishes.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export const waitForOperationTxid = async (api: any, opid: string): Promise<string> => {
-  for (let i = 0; i < OPERATION_POLL_LIMIT; i++) {
-    const [operation] = await api.native.callDaemon(ROOT_SYSTEM_NAME, 'z_getoperationstatus', [
-      [opid],
-    ]);
-
-    if (operation?.status === 'success') return operation.result.txid;
-    if (operation?.status === 'failed' || operation?.status === 'cancelled') {
-      throw new Error(operation.error?.message ?? `Operation ${opid} failed.`);
-    }
-
-    await new Promise(resolve => setTimeout(resolve, OPERATION_POLL_MS));
-  }
-
-  throw new Error(`Operation ${opid} is still running. Check its status before trying again.`);
 };
 
 export const broadcastGiftCardFunding = async (

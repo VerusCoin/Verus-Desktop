@@ -1,0 +1,87 @@
+import {fromBase58Check, R_ADDR_VERSION} from 'verus-typescript-primitives';
+import {RpcRequestResult, VerusdRpcInterface} from 'verusd-rpc-ts-client';
+
+import {SATOSHIS} from '../../../utils/constants/math';
+
+// dev_options.ts uses module.exports, so it can only be required.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const {ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('../../../utils/constants/dev_options');
+
+// Shared by the gift card and VerusPay invoice routes, which all use Desktop's own daemon.
+
+export const SATS = BigInt(SATOSHIS);
+const OPERATION_POLL_MS = 500;
+const OPERATION_POLL_LIMIT = 240;
+
+export interface IdentityDefinition {
+  identityaddress?: string;
+  primaryaddresses?: string[];
+  minimumsignatures?: number;
+  name?: string;
+  parent?: string;
+  fullyqualifiedname?: string;
+  friendlyname?: string;
+}
+
+export interface IdentityResult extends IdentityDefinition {
+  identity?: IdentityDefinition;
+  status?: string;
+  blockheight?: number;
+  txid?: string;
+  vout?: number;
+  txout?: {txid: string; voutnum: number};
+}
+
+export const getCurrencyValueSats = (value: number | string): bigint =>
+  BigInt(Number(value).toFixed(8).replace('.', ''));
+
+export const satsToCoins = (sats: bigint): string =>
+  `${sats / SATS}.${(sats % SATS).toString().padStart(8, '0')}`.replace(/\.?0+$/, '');
+
+export const isRAddress = (address: string): boolean => {
+  try {
+    return fromBase58Check(address).version === R_ADDR_VERSION;
+  } catch {
+    return false;
+  }
+};
+
+// The root chain's daemon through callDaemon, like Desktop's other native routes.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const getRootRpc = (api: any): VerusdRpcInterface =>
+  api.native.getRpcInterface(ROOT_SYSTEM_NAME, ROOT_SYSTEM_ID);
+
+// getRpcInterface returns callDaemon's errors as results, so they are thrown again here.
+export const unwrapRpc = <D>(res: RpcRequestResult<D>): D => {
+  if (res.error) throw new Error(res.error.message);
+
+  return res.result;
+};
+
+// returntxtemplate checks the outputs the way the daemon will send them, without sending them.
+export const dryRunSendCurrency = (
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  api: any,
+  source: string,
+  outputs: object[]
+): Promise<unknown> =>
+  api.native.callDaemon(ROOT_SYSTEM_NAME, 'sendcurrency', [source, outputs, 0, 0, true]);
+
+// sendcurrency queues an operation, so its txid is only known once the operation finishes.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const waitForOperationTxid = async (api: any, opid: string): Promise<string> => {
+  for (let i = 0; i < OPERATION_POLL_LIMIT; i++) {
+    const [operation] = await api.native.callDaemon(ROOT_SYSTEM_NAME, 'z_getoperationstatus', [
+      [opid],
+    ]);
+
+    if (operation?.status === 'success') return operation.result.txid;
+    if (operation?.status === 'failed' || operation?.status === 'cancelled') {
+      throw new Error(operation.error?.message ?? `Operation ${opid} failed.`);
+    }
+
+    await new Promise(resolve => setTimeout(resolve, OPERATION_POLL_MS));
+  }
+
+  throw new Error(`Operation ${opid} is still running. Check its status before trying again.`);
+};

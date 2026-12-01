@@ -1,22 +1,24 @@
 import {
-  fromBase58Check,
   GenericRequest,
-  R_ADDR_VERSION,
   TransferDestination,
   VerusPayInvoiceDetails,
   VerusPayInvoiceDetailsOrdinalVDXFObject,
 } from 'verus-typescript-primitives';
 import {VerusdRpcInterface} from 'verusd-rpc-ts-client';
 
-import {SATOSHIS} from '../../../utils/constants/math';
+import {assertRootSystem, parseGenericRequestHex} from '../../../utils/genericRequest';
 
 import {
+  dryRunSendCurrency,
   getCurrencyValueSats,
-  getSpendableKeyRpcs,
+  getRootRpc,
   IdentityResult,
+  isRAddress,
+  SATS,
   satsToCoins,
-} from './discoverSpendableKeyClaims';
-import {waitForOperationTxid} from './fundSpendableKey';
+  unwrapRpc,
+  waitForOperationTxid,
+} from './daemonHelpers';
 
 // dev_options.ts uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -30,7 +32,6 @@ const {IS_TESTNET, ROOT_SYSTEM_NAME} = require('../../../utils/constants/dev_opt
 // Like Mobile's fund sources (main wallet and VerusID wallets), plus Desktop's sendcurrency default.
 const R_ADDRESSES_SOURCE = 'R*';
 const ANY_ADDRESS_SOURCE = '*';
-const SATS = BigInt(SATOSHIS);
 const AMOUNT_INPUT = /^(?:0|[1-9]\d*)(?:\.\d{1,8})?$/;
 const PAYMENT_FIELDS = [
   'currency',
@@ -76,14 +77,6 @@ export interface VerusPayInvoicePreflight {
 }
 
 const getNetworkName = (isTestnet: boolean): string => (isTestnet ? 'testnet' : 'mainnet');
-
-const isRAddress = (address: string): boolean => {
-  try {
-    return fromBase58Check(address).version === R_ADDR_VERSION;
-  } catch {
-    return false;
-  }
-};
 
 /* getVerusPayInvoiceDetails finds the invoice and checks it is for this network, like Mobile. */
 export const getVerusPayInvoiceDetails = (
@@ -271,24 +264,18 @@ export const preflightVerusPayInvoice = async (
   detailIndex: number,
   choices: VerusPayInvoiceChoices = {}
 ): Promise<VerusPayInvoicePreflight> => {
-  if (chainTicker !== ROOT_SYSTEM_NAME) {
-    throw new Error(
-      `This invoice is for ${chainTicker}, but Verus Desktop is using ${ROOT_SYSTEM_NAME}.`
-    );
-  }
+  assertRootSystem(chainTicker, 'invoice');
 
   const details = getVerusPayInvoiceDetails(request, detailIndex);
-  const {rpc} = getSpendableKeyRpcs(api);
-
-  const infoRes = await rpc.getInfo();
-  if (infoRes.error) throw new Error(infoRes.error.message);
-
-  const blockHeight = Number(infoRes.result.longestchain);
+  const rpc = getRootRpc(api);
+  const blockHeight = Number(unwrapRpc(await rpc.getInfo()).longestchain);
 
   validateVerusPayInvoiceDetails(details, blockHeight);
 
-  const currencyRes = await rpc.getCurrency(details.requestedcurrencyid);
-  if (currencyRes.error) throw new Error(currencyRes.error.message);
+  const currencyDefinition = await api.native.get_currency_definition(
+    ROOT_SYSTEM_NAME,
+    details.requestedcurrencyid
+  );
 
   const amountSats = getVerusPayInvoiceAmountSats(details, choices.amount);
 
@@ -309,7 +296,7 @@ export const preflightVerusPayInvoice = async (
   );
   const source = sources.find(option => option.source === choices.source) ?? null;
   const sourceUnavailable = !!choices.source && source == null;
-  const currency = currencyRes.result.fullyqualifiedname || details.requestedcurrencyid;
+  const currency = currencyDefinition.fullyqualifiedname || details.requestedcurrencyid;
 
   if (sourceUnavailable) {
     throw new Error(`The source you picked doesn't have more than the amount in ${currency}.`);
@@ -328,13 +315,7 @@ export const preflightVerusPayInvoice = async (
 
   // A dry run checks the output the way the daemon will send it.
   if (payment.amount != null && payment.address != null && payment.source != null) {
-    await api.native.callDaemon(ROOT_SYSTEM_NAME, 'sendcurrency', [
-      payment.source,
-      [getVerusPayInvoiceOutput(payment)],
-      0,
-      0,
-      true,
-    ]);
+    await dryRunSendCurrency(api, payment.source, [getVerusPayInvoiceOutput(payment)]);
   }
 
   return {
@@ -393,16 +374,12 @@ export default (api: any) => {
       const {chainTicker, request, detailIndex, amount, destination, source} = req.body;
 
       try {
-        // The request is sent as a hex string of the buffer to avoid IPC serialization issues.
-        const genericRequest = new GenericRequest();
-        genericRequest.fromBuffer(Buffer.from(request, 'hex'));
-
         res.send(
           JSON.stringify({
             msg: 'success',
             result: await api.native.verusid.generic.pay_veruspay_invoice_preflight(
               chainTicker,
-              genericRequest,
+              parseGenericRequestHex(request),
               detailIndex,
               {amount, destination, source}
             ),
@@ -427,15 +404,12 @@ export default (api: any) => {
       const {chainTicker, request, detailIndex, ...approved} = req.body;
 
       try {
-        const genericRequest = new GenericRequest();
-        genericRequest.fromBuffer(Buffer.from(request, 'hex'));
-
         res.send(
           JSON.stringify({
             msg: 'success',
             result: await api.native.verusid.generic.pay_veruspay_invoice(
               chainTicker,
-              genericRequest,
+              parseGenericRequestHex(request),
               detailIndex,
               approved
             ),

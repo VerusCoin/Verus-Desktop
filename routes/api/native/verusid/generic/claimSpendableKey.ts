@@ -4,28 +4,29 @@ import {I_ADDR_VERSION, R_ADDR_VERSION} from 'verus-typescript-primitives/dist/c
 import {VerusdRpcInterface} from 'verusd-rpc-ts-client';
 import {primitives, VerusIdInterface} from 'verusid-ts-client';
 
+import {assertRootSystem, parseGenericRequestHex} from '../../../utils/genericRequest';
+
+import {getRootRpc, IdentityResult, isRAddress, satsToCoins, unwrapRpc} from './daemonHelpers';
+import {discoverSpendableKeyClaims} from './discoverSpendableKeyClaims';
 import {
   AddressUtxo,
-  discoverSpendableKeyClaims,
   getIdentityFeeUtxos,
+  getIdentityLookupRpc,
   getNativeBalance,
-  getSpendableKeyRpcs,
   getSweepClaimFee,
   getUtxoNativeSatoshis,
   hasNonNativeBalance,
   IdentityClaim,
-  IdentityResult,
   isPureNativeUtxo,
   removeUtxos,
-  satsToCoins,
   selectUtxosForAmount,
   shouldCombineIdentityWithSweep,
   SPENDABLE_KEY_CLAIM_FEE_SATS,
+  spendableKeyDetailsOrdinalToMnemonic,
   subtractBalanceMap,
   sumUtxoBalances,
   utxoKey,
-} from './discoverSpendableKeyClaims';
-import {spendableKeyDetailsOrdinalToMnemonic} from './unlockSpendableKey';
+} from './spendableKeyHelpers';
 
 // dev_options.ts uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -304,10 +305,7 @@ const getUpdatableIdentity = async (
   identityResult: IdentityResult
 ): Promise<{tx: string; identity: ClaimIdentity}> => {
   const rawIdTxRes = await rpc.getRawTransaction(identityResult.txid as string, 0);
-
-  if (rawIdTxRes.error) throw new Error(rawIdTxRes.error.message);
-
-  const rawIdTx = rawIdTxRes.result as string;
+  const rawIdTx = unwrapRpc(rawIdTxRes) as string;
   const identity = extractIdOutputFromTx(rawIdTx, identityResult.vout);
 
   if (identityResult.identity?.identityaddress !== identity.getIdentityAddress()) {
@@ -426,13 +424,12 @@ const buildSweepTransaction = async ({
 
   if (outputs.length === 0) return null;
 
-  const infoRes = await rpc.getInfo();
-  if (infoRes.error) throw new Error(infoRes.error.message);
+  const info = unwrapRpc(await rpc.getInfo());
 
   const unfundedTxHex = VerusIdInterface.createUnfundedCurrencyTransferTransaction(
     system.systemId,
     toCurrencyTransferOutputs(outputs),
-    Number(infoRes.result.longestchain) + 100
+    Number(info.longestchain) + 100
   );
 
   const fundRes = await rpc.fundRawTransaction(
@@ -441,12 +438,11 @@ const buildSweepTransaction = async ({
     destinationAddress,
     feeCoins
   );
-
-  if (fundRes.error) throw new Error(fundRes.error.message);
+  const fundedTxHex = unwrapRpc(fundRes).hex;
 
   const validation = validateFundedCurrencyTransfer(
     system.systemId,
-    fundRes.result.hex,
+    fundedTxHex,
     unfundedTxHex,
     destinationAddress,
     networks.verus,
@@ -466,8 +462,8 @@ const buildSweepTransaction = async ({
   return {
     type: 'sweep',
     systemId: system.systemId,
-    txHex: fundRes.result.hex,
-    inputs: getUsedUtxos(fundRes.result.hex, availableUtxos),
+    txHex: fundedTxHex,
+    inputs: getUsedUtxos(fundedTxHex, availableUtxos),
     claimWif: system.claimWif,
     outputs: toOutputSummaries(outputs),
   };
@@ -857,7 +853,7 @@ export default (api: any) => {
     destinationAddress: string,
     privateAddress: string | null | undefined
   ): Promise<{results: ClaimResult[]}> => {
-    if (fromBase58Check(destinationAddress).version !== R_ADDR_VERSION) {
+    if (!isRAddress(destinationAddress)) {
       throw new Error('The destination must be a transparent R-address.');
     }
 
@@ -871,14 +867,14 @@ export default (api: any) => {
     // VRSC and VRSCTEST use the same address versions.
     const keys = api.seedToWif(mnemonic, 'vrsc', true);
     //  scan through the daemon
-    const {rpc, identityLookupRpc} = getSpendableKeyRpcs(api);
+    const rpc = getRootRpc(api);
     const verusId = new VerusIdInterface(ROOT_SYSTEM_ID, '', undefined, rpc.rpcRequestOverride);
     const {utxos, identities} = await discoverSpendableKeyClaims(
       rpc,
       ROOT_SYSTEM_ID,
       ROOT_SYSTEM_NAME,
       keys.pub,
-      identityLookupRpc
+      getIdentityLookupRpc()
     );
     const transactions = await preflightSpendableKeyClaim({
       rpc,
@@ -909,18 +905,10 @@ export default (api: any) => {
         req.body;
 
       try {
-        if (chainTicker !== ROOT_SYSTEM_NAME) {
-          throw new Error(
-            `This spendable key is for ${chainTicker}, but Verus Desktop is using ${ROOT_SYSTEM_NAME}.`
-          );
-        }
-
-        // The request is sent as a hex string of the buffer to avoid IPC serialization issues.
-        const genericRequest = new GenericRequest();
-        genericRequest.fromBuffer(Buffer.from(request, 'hex'));
+        assertRootSystem(chainTicker, 'spendable key');
 
         const result = await api.native.verusid.generic.claim_spendable_key(
-          genericRequest,
+          parseGenericRequestHex(request),
           detailIndex,
           password,
           destinationAddress,
