@@ -52,101 +52,127 @@ describe("Bridgekeeper network boundary", () => {
     }
   });
 
-  it("binds to loopback and ignores spoofed forwarding headers", async () => {
+  function loadKeeper(t) {
     const bridgekeeperPath = require.resolve("verus_bridgekeeper");
-    const interactorPath = require.resolve("verus_bridgekeeper/ethInteractor.js");
-    const originalCreateServer = http.createServer;
-    const originalBridgekeeper = require.cache[bridgekeeperPath];
-    const originalInteractor = require.cache[interactorPath];
-    let requestHandler;
-    let listenArguments;
-
-    const fakeServer = {
-      listening: false,
-      listen(...args) {
-        listenArguments = args;
-        this.listening = true;
-      },
-      close() {
-        this.listening = false;
-      },
+    const previousModule = require.cache[bridgekeeperPath];
+    const interactor = require("verus_bridgekeeper/ethInteractor");
+    const previousDetails = interactor.InteractorConfig;
+    interactor.InteractorConfig = {
+      _userpass: "rpc-user:rpc-password", _rpchost: "0.0.0.0", _rpcallowip: "127.0.0.1",
     };
+    t.mock.method(interactor, "init", async () => 0);
+    t.mock.method(interactor, "end", async () => {});
+    t.mock.method(interactor, "web3status", async () => true);
 
-    try {
-      http.createServer = (handler) => {
-        requestHandler = handler;
-        return fakeServer;
-      };
-      require.cache[interactorPath] = {
-        id: interactorPath,
-        filename: interactorPath,
-        loaded: true,
-        exports: {
-          init: async () => 17776,
-          end() {},
-          web3status: async () => true,
-          InteractorConfig: {
-            _userpass: "rpc-user:rpc-password",
-            _rpcallowip: "127.0.0.1",
-            _consolelog: false,
-          },
-        },
-      };
-      delete require.cache[bridgekeeperPath];
-
-      const bridgekeeper = require(bridgekeeperPath);
-      assert.strictEqual(await bridgekeeper.start({ ticker: "VRSC" }), true);
-      assert.deepStrictEqual(listenArguments, [17776, "127.0.0.1"]);
-
-      const makeResponse = () => ({
-        statusCode: null,
-        body: "",
-        writeHead(statusCode) {
-          this.statusCode = statusCode;
-          return this;
-        },
-        end(body = "") {
-          this.body += body;
-        },
+    const createServer = http.createServer;
+    let listener;
+    t.mock.method(http, "createServer", (handleRequest) => {
+      listener = createServer(handleRequest);
+      const listen = listener.listen;
+      t.mock.method(listener, "listen", function (port, host, callback) {
+        assert.equal(host, "127.0.0.1");
+        return listen.call(this, port, host, callback);
       });
-      const response = makeResponse();
-      requestHandler(
-        {
-          headers: {
-            authorization: `Basic ${Buffer.from("rpc-user:rpc-password").toString("base64")}`,
-            "x-forwarded-for": "127.0.0.1",
-          },
-          socket: { remoteAddress: "192.0.2.10" },
-          connection: { remoteAddress: "192.0.2.10" },
-          method: "GET",
-        },
-        response
-      );
+      return listener;
+    });
+    delete require.cache[bridgekeeperPath];
+    const bridgekeeper = require(bridgekeeperPath);
+    t.after(async () => {
+      await bridgekeeper.stop();
+      interactor.InteractorConfig = previousDetails;
+      if (previousModule) require.cache[bridgekeeperPath] = previousModule;
+      else delete require.cache[bridgekeeperPath];
+    });
 
-      assert.strictEqual(response.statusCode, 401);
-      assert.match(response.body, /Unauthorized/);
+    const authorization = `Basic ${Buffer.from(interactor.InteractorConfig._userpass).toString("base64")}`;
+    return { interactor, bridgekeeper, listener, authorization, createServer };
+  }
 
-      const localResponse = makeResponse();
-      requestHandler(
-        {
-          headers: {
-            authorization: `Basic ${Buffer.from("rpc-user:rpc-password").toString("base64")}`,
-          },
-          socket: { remoteAddress: "127.0.0.1" },
-          connection: { remoteAddress: "127.0.0.1" },
-          method: "GET",
-        },
-        localResponse
-      );
+  const config = { ticker: ROOT_SYSTEM_NAME, embedded: true };
 
-      assert.strictEqual(localResponse.statusCode, 200);
-      assert.strictEqual(localResponse.body, "");
+  it("binds the TCP listener to IPv4 loopback and stops only the keeper over RPC", async (t) => {
+    const { interactor, bridgekeeper, listener, authorization } = loadKeeper(t);
+    t.mock.method(interactor, "stop", () => { throw new Error("Standalone stop called"); });
+    assert.deepEqual(await Promise.all([bridgekeeper.start(config), bridgekeeper.start(config)]), [true, true]);
+    assert.equal(interactor.init.mock.callCount(), 1);
+    const { address, port } = listener.address();
+    assert.equal(address, "127.0.0.1");
+    assert.equal((await bridgekeeper.status()).serverrunning, 1);
+
+    // Check peer filtering without sending a request from another interface.
+    const handler = listener.listeners("request")[0];
+    const response = {
+      writeHead(status) { this.status = status; },
+      end(body) { this.body = body; },
+    };
+    handler({
+      headers: {
+        authorization,
+        "x-forwarded-for": "127.0.0.1",
+      },
+      socket: { remoteAddress: "192.0.2.10" },
+      method: "GET",
+    }, response);
+    assert.equal(response.status, 401);
+
+    const stopped = await fetch(`http://127.0.0.1:${port}/`, {
+      method: "POST",
+      headers: { authorization },
+      body: JSON.stringify({ method: "stop", params: [] }),
+    });
+    assert.equal(stopped.status, 200);
+    assert.deepEqual(await stopped.json(), { result: "Bridgekeeper server stopping" });
+    assert.equal((await bridgekeeper.status()).serverrunning, 0);
+    assert.equal(await bridgekeeper.stop(), true);
+    assert.equal(interactor.end.mock.callCount(), 1);
+    assert.equal(interactor.stop.mock.callCount(), 0);
+  });
+
+  it("releases the provider and allows a retry after a failed bind", async (t) => {
+    const { interactor, bridgekeeper, createServer } = loadKeeper(t);
+    const occupied = createServer();
+    try {
+      await new Promise((resolve, reject) => {
+        occupied.once("error", reject);
+        occupied.listen(0, "127.0.0.1", resolve);
+      });
+      interactor.init.mock.mockImplementation(async () => occupied.address().port);
+      await assert.rejects(bridgekeeper.start(config), { code: "EADDRINUSE" });
+      assert.equal(interactor.end.mock.callCount(), 1);
     } finally {
-      http.createServer = originalCreateServer;
-      delete require.cache[bridgekeeperPath];
-      if (originalBridgekeeper) require.cache[bridgekeeperPath] = originalBridgekeeper;
-      if (originalInteractor) require.cache[interactorPath] = originalInteractor;
-      else delete require.cache[interactorPath];
+      await new Promise(resolve => occupied.close(resolve));
     }
+    interactor.init.mock.mockImplementation(async () => 0);
+    assert.equal(await bridgekeeper.start(config), true);
+    assert.equal(await bridgekeeper.stop(), true);
+    assert.equal(interactor.end.mock.callCount(), 2);
+  });
+
+  it("discards a pending provider check when the keeper restarts", async (t) => {
+    const { interactor, bridgekeeper, authorization, listener } = loadKeeper(t);
+    const entered = Promise.withResolvers();
+    const online = Promise.withResolvers();
+    t.mock.method(interactor, "checkProvider", () => {
+      entered.resolve();
+      return online.promise;
+    });
+    const readInfo = t.mock.method(interactor, "getInfo", async () => ({ result: {} }));
+
+    await bridgekeeper.start(config);
+    const cancelled = new AbortController();
+    const request = fetch(`http://127.0.0.1:${listener.address().port}/`, {
+      method: "POST",
+      headers: { authorization },
+      body: JSON.stringify({ method: "getinfo", params: [] }),
+      signal: cancelled.signal,
+    });
+    await entered.promise;
+    cancelled.abort();
+    await assert.rejects(request, { name: "AbortError" });
+    await bridgekeeper.stop();
+    await bridgekeeper.start(config);
+    online.resolve(true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(readInfo.mock.callCount(), 0);
   });
 });
