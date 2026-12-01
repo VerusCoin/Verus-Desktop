@@ -83,7 +83,7 @@
     "unzipper": "0.10.11",
     "verus-typescript-primitives": "git+https://github.com/VerusCoin/verus-typescript-primitives.git",
     "verus-wallet-endpoints": "git+https://github.com/VerusCoin/verus-wallet-endpoints.git",
-    "verus_bridgekeeper": "git+https://github.com/VerusCoin/verusbridgekeeper.git#9bdebc9fdad94a10d5d3a427ee9be75849b77236",
+    "verus_bridgekeeper": "git+https://github.com/VerusCoin/verusbridgekeeper.git#74505c1f0df63b4ebd2a48e0fa4a63423f618689",
     "verusd-rpc-ts-client": "git+https://github.com/VerusCoin/verusd-rpc-ts-client",
     "wif": "2.0.6"
   },

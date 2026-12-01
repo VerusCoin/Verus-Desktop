@@ -7953,9 +7953,9 @@ verror@^1.10.0:
   version "1.0.0"
   resolved "git+https://github.com/VerusCoin/verus-wallet-endpoints.git#bb461a671c06aa1dcacca813eefb768b0ee7e91e"
 
-"verus_bridgekeeper@git+https://github.com/VerusCoin/verusbridgekeeper.git#9bdebc9fdad94a10d5d3a427ee9be75849b77236":
+"verus_bridgekeeper@git+https://github.com/VerusCoin/verusbridgekeeper.git#74505c1f0df63b4ebd2a48e0fa4a63423f618689":
   version "1.0.8"
-  resolved "git+https://github.com/VerusCoin/verusbridgekeeper.git#9bdebc9fdad94a10d5d3a427ee9be75849b77236"
+  resolved "git+https://github.com/VerusCoin/verusbridgekeeper.git#74505c1f0df63b4ebd2a48e0fa4a63423f618689"
   dependencies:
     async "^3.2.4"
     axios "0.25.0"
