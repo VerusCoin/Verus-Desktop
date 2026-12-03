@@ -1,7 +1,7 @@
 {
   "name": "verus-desktop-testnet",
   "productName": "Verus-Desktop-Testnet",
-  "version": "1.3.0",
+  "version": "1.3.0-1",
   "description": "Verus Desktop Wallet App",
   "main": "main.js",
   "scripts": {
