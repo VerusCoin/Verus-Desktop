@@ -15,6 +15,7 @@ const KNOWN_SCOPES = new Set(Object.values(AUTHORIZATION_SCOPES));
 const DEFAULT_MIN_PROMPT_INTERVAL_MS = 750;
 const DEFAULT_MAX_PROMPTS_PER_WINDOW = 20;
 const DEFAULT_PROMPT_WINDOW_MS = 60 * 1000;
+const FOCUS_RESTORE_TIMEOUT_MS = 1000;
 
 const fixedError = (code, message) => ({ status: "error", code, message });
 
@@ -32,10 +33,36 @@ const isAvailableWindow = (window) => {
   return true;
 };
 
-const isInteractiveWindow = (window) =>
+const isVisibleWindow = (window) =>
   isAvailableWindow(window) &&
-  (typeof window.isVisible !== "function" || window.isVisible()) &&
-  (typeof window.isFocused !== "function" || window.isFocused());
+  (typeof window.isVisible !== "function" || window.isVisible());
+
+const isFocusedWindow = (window) =>
+  typeof window.isFocused !== "function" || window.isFocused();
+
+const isInteractiveWindow = (window) => isVisibleWindow(window) && isFocusedWindow(window);
+
+// A native dialog can return its result before the desktop restores focus to its parent.
+const waitForDialogParentFocus = (window) =>
+  new Promise((resolve) => {
+    if (typeof window.once !== "function" || typeof window.removeListener !== "function") {
+      resolve("timeout");
+      return;
+    }
+    const finish = (outcome) => {
+      clearTimeout(timer);
+      window.removeListener("focus", onFocus);
+      window.removeListener("hide", onLost);
+      window.removeListener("closed", onLost);
+      resolve(outcome);
+    };
+    const onFocus = () => finish("focus");
+    const onLost = () => finish("lost");
+    const timer = setTimeout(() => finish("timeout"), FOCUS_RESTORE_TIMEOUT_MS);
+    window.once("focus", onFocus);
+    window.once("hide", onLost);
+    window.once("closed", onLost);
+  });
 
 const snapshotText = (value, field, maxLength) => {
   if (
@@ -226,7 +253,20 @@ const createNativeAuthorizationService = (dependencies = {}) => {
         auditSafe({ operationId, scope: request.scope, actionId: request.actionId, outcome: "cancelled" });
         return { status: "cancelled" };
       }
-      if (getParentWindow(request) !== parentWindow || !isInteractiveWindow(parentWindow)) {
+      // The consent-window resolver can return null while the native dialog has focus.
+      const canRegainFocus = (selected) => selected === parentWindow ||
+        (selected == null && request.callerAppId === "VERUS_LOGIN_CONSENT_UI");
+      let currentParent = getParentWindow(request);
+      if (canRegainFocus(currentParent) && isVisibleWindow(parentWindow) && !isFocusedWindow(parentWindow)) {
+        const outcome = await waitForDialogParentFocus(parentWindow);
+        currentParent = outcome === "lost" ? null : getParentWindow(request);
+        if (outcome === "timeout" && canRegainFocus(currentParent) &&
+            isVisibleWindow(parentWindow) && !isFocusedWindow(parentWindow)) {
+          auditSafe({ operationId, scope: request.scope, actionId: request.actionId, outcome: "focus-timeout" });
+          return fixedError("WINDOW_UNAVAILABLE", "Focus Verus Desktop and try again.");
+        }
+      }
+      if (currentParent !== parentWindow || !isInteractiveWindow(parentWindow)) {
         auditSafe({ operationId, scope: request.scope, actionId: request.actionId, outcome: "window-lost" });
         return fixedError(
           "WINDOW_UNAVAILABLE",
