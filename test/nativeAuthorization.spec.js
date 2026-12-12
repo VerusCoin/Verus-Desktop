@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const path = require("node:path");
 const { describe, it } = require("node:test");
@@ -9,7 +10,7 @@ const {
   createNativeAuthorizationService,
 } = require("../routes/api/native/nativeAuthorization");
 
-const interactiveWindow = (overrides = {}) => ({
+const interactiveWindow = (overrides = {}) => Object.assign(new EventEmitter(), {
   isDestroyed: () => false,
   isVisible: () => true,
   isFocused: () => true,
@@ -118,10 +119,13 @@ describe("central native authorization", function () {
       (scope) => scope !== AUTHORIZATION_SCOPES.IRREVERSIBLE_ACTION
     );
     const promptedScopes = [];
+    let focused = true;
     const service = createService({
+      parentWindow: interactiveWindow({ isFocused: () => focused }),
       dialog: {
         showMessageBox: async (parent, options) => {
           promptedScopes.push(options.detail);
+          focused = false;
           return { response: 0 };
         },
       },
@@ -129,6 +133,7 @@ describe("central native authorization", function () {
     });
 
     for (const scope of scopes) {
+      focused = true;
       const outcome = await service.authorize(
         authorizationRequest(scope, { detail: `scope:${scope}` })
       );
@@ -225,6 +230,93 @@ describe("central native authorization", function () {
       ...consentRequest,
       callerAppId: "VERUS_PBAAS_VISUALIZER",
     })).code, "WINDOW_UNAVAILABLE");
+  });
+
+  it("uses one confirmation when the original window regains focus after the dialog closes", async function () {
+    for (const callerAppId of ["VERUS_DESKTOP_MAIN", "VERUS_LOGIN_CONSENT_UI"]) {
+      let focused = true;
+      let prompts = 0;
+      const parent = interactiveWindow({ isFocused: () => focused });
+      const service = createService({
+        getParentWindow: () => callerAppId === "VERUS_LOGIN_CONSENT_UI" && !focused ? null : parent,
+        dialog: {
+          showMessageBox: async () => {
+            prompts += 1;
+            focused = false;
+            return { response: 1 };
+          },
+        },
+      });
+      const request = authorizationRequest(AUTHORIZATION_SCOPES.IRREVERSIBLE_ACTION, { callerAppId });
+      const result = service.authorize(request);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.strictEqual(service.isBusy(), true, callerAppId);
+      assert.strictEqual((await service.authorize(request)).code, "BUSY", callerAppId);
+
+      focused = true;
+      parent.emit("focus");
+      assert.strictEqual((await result).status, "approved", callerAppId);
+      assert.strictEqual(prompts, 1);
+      assert.deepStrictEqual(parent.eventNames(), []);
+      assert.strictEqual(service.isBusy(), false);
+    }
+  });
+
+  it("rejects a confirmed operation when focus never returns and ignores a late focus event", async function () {
+    let focused = true;
+    const parent = interactiveWindow({ isFocused: () => focused });
+    const outcomes = [];
+    const service = createService({
+      parentWindow: parent,
+      audit: (entry) => outcomes.push(entry.outcome),
+      dialog: {
+        showMessageBox: async () => {
+          focused = false;
+          return { response: 1 };
+        },
+      },
+    });
+    const result = await service.authorize(authorizationRequest(AUTHORIZATION_SCOPES.WALLET_AUTHORITY));
+    assert.deepStrictEqual(result, {
+      status: "error", code: "WINDOW_UNAVAILABLE", message: "Focus Verus Desktop and try again.",
+    });
+    focused = true;
+    parent.emit("focus");
+    assert.strictEqual(outcomes.includes("approved"), false);
+    assert.deepStrictEqual(parent.eventNames(), []);
+    assert.strictEqual(service.isBusy(), false);
+  });
+
+  it("rejects a window lost or replaced while waiting for focus to return", async function () {
+    for (const change of ["hide", "closed", "destroyed web contents", "different consent window"]) {
+      let focused = true;
+      const parent = interactiveWindow({ isFocused: () => focused });
+      let selected = parent;
+      const service = createService({
+        getParentWindow: () => selected,
+        dialog: {
+          showMessageBox: async () => {
+            focused = false;
+            selected = null;
+            return { response: 1 };
+          },
+        },
+      });
+      const request = authorizationRequest(AUTHORIZATION_SCOPES.IRREVERSIBLE_ACTION, {
+        callerAppId: "VERUS_LOGIN_CONSENT_UI",
+      });
+      const result = service.authorize(request);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.strictEqual(service.isBusy(), true, change);
+      selected = change === "different consent window" ? interactiveWindow() : parent;
+      if (change === "hide") parent.isVisible = () => false;
+      if (change === "closed") parent.isDestroyed = () => true;
+      if (change === "destroyed web contents") parent.webContents.isDestroyed = () => true;
+      focused = true;
+      parent.emit(change === "hide" || change === "closed" ? change : "focus");
+      assert.strictEqual((await result).code, "WINDOW_UNAVAILABLE", change);
+      assert.deepStrictEqual(parent.eventNames(), [], change);
+    }
   });
 
   it("coordinates concurrency and prompt rate limits globally across scopes", async function () {
