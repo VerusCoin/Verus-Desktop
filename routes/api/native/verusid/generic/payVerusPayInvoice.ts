@@ -6,7 +6,7 @@ import {
 } from 'verus-typescript-primitives';
 import {VerusdRpcInterface} from 'verusd-rpc-ts-client';
 
-import {assertRootSystem, parseGenericRequestHex} from '../../../utils/genericRequest';
+import {assertIndex, assertRootSystem, parseGenericRequestHex} from '../../../utils/genericRequest';
 
 import {
   dryRunSendCurrency,
@@ -84,6 +84,7 @@ export const getVerusPayInvoiceDetails = (
   request: GenericRequest,
   detailIndex: number
 ): VerusPayInvoiceDetails => {
+  assertIndex(detailIndex, 'request details');
   const detail = request.details[detailIndex];
 
   if (detail == null) throw new Error('Invalid index for request details');

@@ -1,6 +1,6 @@
 import {GenericRequest} from 'verus-typescript-primitives';
 
-import {parseGenericRequestHex} from '../../../utils/genericRequest';
+import {assertIndex, parseGenericRequestHex} from '../../../utils/genericRequest';
 
 import {spendableKeyDetailsOrdinalToMnemonic} from './spendableKeyHelpers';
 
@@ -11,6 +11,7 @@ export default (api: any) => {
     detailIndex: number,
     password?: string
   ): Promise<{address: string}> => {
+    assertIndex(detailIndex, 'request details');
     const mnemonic = await spendableKeyDetailsOrdinalToMnemonic(
       request.details[detailIndex],
       password

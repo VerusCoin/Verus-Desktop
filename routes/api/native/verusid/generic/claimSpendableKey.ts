@@ -4,7 +4,7 @@ import {I_ADDR_VERSION, R_ADDR_VERSION} from 'verus-typescript-primitives/dist/c
 import {VerusdRpcInterface} from 'verusd-rpc-ts-client';
 import {primitives, VerusIdInterface} from 'verusid-ts-client';
 
-import {assertRootSystem, parseGenericRequestHex} from '../../../utils/genericRequest';
+import {assertIndex, assertRootSystem, parseGenericRequestHex} from '../../../utils/genericRequest';
 
 import {getRootRpc, IdentityResult, isRAddress, satsToCoins, unwrapRpc} from './daemonHelpers';
 import {CurrencyClaim, discoverSpendableKeyClaims} from './discoverSpendableKeyClaims';
@@ -905,6 +905,7 @@ export default (api: any) => {
 
     await assertWalletAddress(api, destinationAddress);
     if (privateAddress) await assertWalletAddress(api, privateAddress);
+    assertIndex(detailIndex, 'request details');
 
     const mnemonic = await spendableKeyDetailsOrdinalToMnemonic(
       request.details[detailIndex],

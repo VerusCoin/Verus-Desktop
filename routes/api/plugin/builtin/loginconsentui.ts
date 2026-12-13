@@ -1145,11 +1145,14 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
                 const uris = bindResponseUrisToRequest(data.uris, snapshot.responseUris);
                 assertGenericResponseCanLeave(data.response, snapshot.requiresEncryptedDetails);
                 await api.loginConsentUi.respond(data.response, uris);
-              } else {
-                // A v1 result. The release consent client sends it without a type.
-                if (snapshot.version !== 'v1') {
+              } else if (snapshot.version === 'v2') {
+                // A v2 request with nothing to answer (a gift card claim, an invoice) ends without
+                // a reply, like Verus Mobile. Anything else untyped does not belong to it.
+                if (data.response != null || data.redirect != null) {
                   throw new Error('Login consent result does not match the original request');
                 }
+              } else {
+                // A v1 result. The release consent client sends it without a type.
                 // Handle v1 single-URI result
                 if (data.redirect) {
                   const boundRedirect = bindRedirectToRequest(

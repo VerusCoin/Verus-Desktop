@@ -194,6 +194,20 @@ describe("generic response delivery", function () {
     await assert.rejects(delivered, /only delivers the response it signed/);
   });
 
+  it("lets a request with nothing to answer end without a reply", async function () {
+    const { delivered, finish } = await openPacket(requestHex(packet("hello")));
+
+    await finish({});
+    assert.equal(await delivered, undefined);
+  });
+
+  it("refuses an untyped result that carries a response", async function () {
+    const { delivered, answer, finish } = await openPacket(requestHex(packet("hello")));
+
+    await finish({ response: answer("hello"), redirect: null });
+    await assert.rejects(delivered, /does not match the original request/);
+  });
+
   it("delivers the response Desktop signed", async function () {
     const { api, delivered, answer, finish } = await openPacket(requestHex(packet("hello")));
     const signedAnswer = answer("hello");

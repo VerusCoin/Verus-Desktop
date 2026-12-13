@@ -498,6 +498,9 @@ const formatDataPacketDetails = (body, failOnTruncation) => {
     if (!/^(?:[0-9a-f]{2})+$/i.test(body.request)) {
       throw new TypeError("Generic request is not valid hex");
     }
+    for (const index of [body.detailIndex, body.objectIndex]) {
+      if (!Number.isInteger(index) || index < 0) throw new TypeError("Invalid data packet index");
+    }
     const request = new GenericRequest();
     request.fromBuffer(Buffer.from(body.request, "hex"));
     const detail = request.details[body.detailIndex];

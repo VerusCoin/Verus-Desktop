@@ -5,13 +5,14 @@ import {
   GenericRequest,
 } from 'verus-typescript-primitives';
 
-import {parseGenericRequestHex} from '../../../utils/genericRequest';
+import {assertIndex, parseGenericRequestHex} from '../../../utils/genericRequest';
 
 /* getDataPacketDetails finds the data packet the request asks to sign. */
 export const getDataPacketDetails = (
   request: GenericRequest,
   detailIndex: number
 ): DataPacketRequestDetails => {
+  assertIndex(detailIndex, 'request details');
   const detail = request.details[detailIndex];
 
   if (detail == null) throw new Error('Invalid index for request details');
@@ -41,6 +42,7 @@ export default (api: any) => {
     objectIndex: number,
     address: string
   ): Promise<unknown> => {
+    assertIndex(objectIndex, 'data packet item');
     const bytes = getDataPacketObjects(details)[objectIndex];
     if (bytes == null) throw new Error('Data packet item not found at specified index');
 
@@ -62,6 +64,7 @@ export default (api: any) => {
 
       try {
         const details = getDataPacketDetails(parseGenericRequestHex(request), detailIndex);
+        assertIndex(objectIndex, 'data packet item');
         // The consent window may only sign each item of a packet of its focused request, once.
         pendingDetail = api.loginConsentUi.beginCallerDetail(req, 'data-packet', {
           packet: details,

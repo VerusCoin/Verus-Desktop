@@ -12,7 +12,7 @@ overrides:
   ajv: 6.15.0
   ansi-regex: 5.0.1
   async: 2.6.4
-  axios: 1.18.0
+  axios: 1.22.0
   base-x: 3.0.11
   blake2b-wasm: https://github.com/michaeltout/blake2b-wasm#a16070b30bb8d8aee670f0c69b642913eca79998
   bn.js: 4.12.3
@@ -21,7 +21,7 @@ overrides:
   decode-uri-component: 0.2.1
   ejs: 3.1.7
   elliptic: 6.6.1
-  follow-redirects: 1.16.0
+  follow-redirects: 1.16.3
   form-data: 4.0.6
   got: 11.8.5
   hosted-git-info: 3.0.8
@@ -80,8 +80,8 @@ importers:
         specifier: 2.6.4
         version: 2.6.4
       axios:
-        specifier: 1.18.0
-        version: 1.18.0(debug@2.6.9(supports-color@7.2.0))(supports-color@7.2.0)
+        specifier: 1.22.0
+        version: 1.22.0(debug@2.6.9(supports-color@7.2.0))(supports-color@7.2.0)
       base64url:
         specifier: git+https://github.com/VerusCoin/base64url.git
         version: https://codeload.github.com/VerusCoin/base64url/tar.gz/3217a593e0e665078aa4a71c9f887f8d2e5424fb
@@ -915,8 +915,8 @@ packages:
   aws4@1.13.2:
     resolution: {integrity: sha512-lHe62zvbTB5eEABUVi/AwVh0ZKY9rMMDhmm+eeyuuUQbQ3+J+fONVQOZyj+DdrvD4BY33uYniyRJ4UJIaSKAfw==}
 
-  axios@1.18.0:
-    resolution: {integrity: sha512-E32NzpYKp++W7XRe52rHiXV2ehxmh3wbdgO7MHeFM+vqxLBYHzt0ElkiImtOBxtOmyp0yoC8C6uESVV84Y2/hw==}
+  axios@1.22.0:
+    resolution: {integrity: sha512-lVasoE0YvI6ep7jo1dAsukB7lV6VO7uqQZv03ylIc4g7Y2Vamnl0Fim+EBPgp24gUPgqbDXRAMvynAW4KK119g==}
 
   balanced-match@1.0.2:
     resolution: {integrity: sha512-3oSeUO0TMV67hN1AmbXsK4yaqU7tjiHlbxRDZOpH0KW9+CeX4bRAaX0Anxt0tx2MrpRpWwQaPwIlISEJhYU5Pw==}
@@ -1783,8 +1783,8 @@ packages:
   flatted@3.4.4:
     resolution: {integrity: sha512-5+ybhBZANEJxaH3X5evAFatUxLfEHSr7n6kYJ+1Qd0mUqr4eu9gIf6GDbWHf8RJijHrjjO8G+la14SlL2SeS1Q==}
 
-  follow-redirects@1.16.0:
-    resolution: {integrity: sha512-y5rN/uOsadFT/JfYwhxRS5R7Qce+g3zG97+JrtFZlC9klX/W5hD7iiLzScI4nZqUS7DNUdhPgw4xI8W2LuXlUw==}
+  follow-redirects@1.16.3:
+    resolution: {integrity: sha512-toOSoqN6d51Wjf1aOFJYcoVv1aND9rj/CwjLU0Vz40oDuSpWDayCeKe4JpL5NL0WdFvoOOCI3BRo69HahjbR1A==}
     engines: {node: '>=4.0'}
     peerDependencies:
       debug: '*'
@@ -2907,10 +2907,6 @@ packages:
   proxy-addr@2.0.8:
     resolution: {integrity: sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ==}
     engines: {node: '>= 0.10'}
-
-  proxy-from-env@2.1.0:
-    resolution: {integrity: sha512-cJ+oHTW1VAEa8cJslgmUZrc+sjRKgAKl3Zyse6+PV38hZe/V6Z14TbCuXcan9F9ghlz4QrFr2c92TNF82UkYHA==}
-    engines: {node: '>=10'}
 
   pseudomap@1.0.2:
     resolution: {integrity: sha512-b/YwNhb8lk1Zz2+bXXpS/LK9OisiZZ1SNsSLxN1x2OXVEhW2Ckr/7mWE5vrC1ZTiJlD9g19jWszTmJsB+oEpFQ==}
@@ -4926,12 +4922,11 @@ snapshots:
 
   aws4@1.13.2: {}
 
-  axios@1.18.0(debug@2.6.9(supports-color@7.2.0))(supports-color@7.2.0):
+  axios@1.22.0(debug@2.6.9(supports-color@7.2.0))(supports-color@7.2.0):
     dependencies:
-      follow-redirects: 1.16.0(debug@2.6.9(supports-color@7.2.0))
+      follow-redirects: 1.16.3(debug@2.6.9(supports-color@7.2.0))
       form-data: 4.0.6
       https-proxy-agent: 2.2.4(supports-color@7.2.0)
-      proxy-from-env: 2.1.0
     transitivePeerDependencies:
       - debug
       - supports-color
@@ -6240,7 +6235,7 @@ snapshots:
 
   flatted@3.4.4: {}
 
-  follow-redirects@1.16.0(debug@2.6.9(supports-color@7.2.0)):
+  follow-redirects@1.16.3(debug@2.6.9(supports-color@7.2.0)):
     optionalDependencies:
       debug: 2.6.9(supports-color@7.2.0)
 
@@ -7223,8 +7218,6 @@ snapshots:
       forwarded: 0.2.0
       ipaddr.js: 1.9.1
 
-  proxy-from-env@2.1.0: {}
-
   pseudomap@1.0.2: {}
 
   psl@1.15.0:
@@ -8133,7 +8126,7 @@ snapshots:
   verus_bridgekeeper@https://codeload.github.com/VerusCoin/verusbridgekeeper/tar.gz/74505c1f0df63b4ebd2a48e0fa4a63423f618689(bufferutil@4.1.0)(debug@2.6.9(supports-color@7.2.0))(supports-color@7.2.0)(utf-8-validate@5.0.10):
     dependencies:
       async: 2.6.4
-      axios: 1.18.0(debug@2.6.9(supports-color@7.2.0))(supports-color@7.2.0)
+      axios: 1.22.0(debug@2.6.9(supports-color@7.2.0))(supports-color@7.2.0)
       base58check: 2.0.0
       bitgo-utxo-lib: https://codeload.github.com/VerusCoin/bitgo-utxo-lib/tar.gz/a5bfb062cbc074866d60a297a71dc002cf7563ee(supports-color@7.2.0)
       blake2b-wasm: https://codeload.github.com/michaeltout/blake2b-wasm/tar.gz/a16070b30bb8d8aee670f0c69b642913eca79998
@@ -8152,7 +8145,7 @@ snapshots:
 
   verusd-rpc-ts-client@https://codeload.github.com/VerusCoin/verusd-rpc-ts-client/tar.gz/f3dcd552d6940422e875f8f657ee3d8e2097b37b(debug@2.6.9(supports-color@7.2.0))(supports-color@7.2.0):
     dependencies:
-      axios: 1.18.0(debug@2.6.9(supports-color@7.2.0))(supports-color@7.2.0)
+      axios: 1.22.0(debug@2.6.9(supports-color@7.2.0))(supports-color@7.2.0)
       blake2b: https://codeload.github.com/VerusCoin/blake2b/tar.gz/578dc12b7b68a3ce76d1e1add1402b28a5890a6b
       verus-typescript-primitives: https://codeload.github.com/VerusCoin/verus-typescript-primitives/tar.gz/4e086099d9f0ee91e198c890a06b6caff046052e
     transitivePeerDependencies:
@@ -8162,7 +8155,7 @@ snapshots:
   verusid-ts-client@https://codeload.github.com/VerusCoin/verusid-ts-client/tar.gz/5d81403323c8aa9d091f895100c4b9998a295e8f(debug@2.6.9(supports-color@7.2.0))(supports-color@7.2.0):
     dependencies:
       '@bitgo/utxo-lib': https://codeload.github.com/VerusCoin/BitGoJS/tar.gz/1603126ee9b19d922b76050ed5965b7bc9bd0fa7(supports-color@7.2.0)
-      axios: 1.18.0(debug@2.6.9(supports-color@7.2.0))(supports-color@7.2.0)
+      axios: 1.22.0(debug@2.6.9(supports-color@7.2.0))(supports-color@7.2.0)
       bignumber.js: 9.1.0
       bn.js: 4.12.3
       verus-typescript-primitives: https://codeload.github.com/VerusCoin/verus-typescript-primitives/tar.gz/4e086099d9f0ee91e198c890a06b6caff046052e

@@ -17,6 +17,14 @@ export const parseGenericRequestHex = (hex: unknown): GenericRequest => {
   return request;
 };
 
+// An index from a window must be a whole number before it picks a detail or an item, so a string
+// or a property name can't stand in for one.
+export const assertIndex = (index: unknown, subject: string): void => {
+  if (!Number.isInteger(index) || (index as number) < 0) {
+    throw new Error(`Invalid index for ${subject}`);
+  }
+};
+
 // Desktop only acts on requests for the chain it is running, e.g. 'spendable key' or 'invoice'.
 export const assertRootSystem = (chainTicker: string, subject: string): void => {
   if (chainTicker !== ROOT_SYSTEM_NAME) {
