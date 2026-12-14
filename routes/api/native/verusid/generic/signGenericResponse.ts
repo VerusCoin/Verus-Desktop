@@ -1,8 +1,13 @@
-import {GenericResponse} from 'verus-typescript-primitives';
+import {GenericResponse, VerifiableSignatureData} from 'verus-typescript-primitives';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default (api: any) => {
   api.native.verusid.generic.sign_response = async (coin: string, response: GenericResponse) => {
+    
+    if (!response.signature.version.eq(VerifiableSignatureData.DEFAULT_VERSION)) {
+      throw new Error('Unsupported response signature version');
+    }
+
     const signdataResult = await api.native.sign_data(coin, {
       address: response.signature.identityID.toIAddress(),
       datahash: response.getRawDataSha256().toString('hex'),
