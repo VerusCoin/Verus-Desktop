@@ -43,10 +43,10 @@ export default (api: any) => {
     fromID: string,
     toID: string
   ): Promise<AppEncryptionResult> => {
-    // A derivationID asks for a second derivation, which Desktop doesn't do.
+    // A secondaryDerivationID asks for a second derivation, which Desktop doesn't do.
     // Answering it would hand over the wrong keys.
-    if (detail.hasDerivationID()) {
-      throw new Error('App encryption requests with a derivationID are not supported yet.');
+    if (detail.hasSecondaryDerivationID()) {
+      throw new Error('App encryption requests with a secondaryDerivationID are not supported yet.');
     }
 
     const encryptionIndex = checkedIndex(detail.derivationNumber, 'derivation number');

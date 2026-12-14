@@ -21,16 +21,16 @@ const daemonKeys = (index, withSecret) => ({
   ...(withSecret ? { extendedspendingkey: `secret-extended-key-${index}` } : {}),
 });
 
-const appKeysRequest = ({ derivationNumber = 3, derivationID, secondary = 0, returnESK } = {}) => {
+const appKeysRequest = ({ derivationNumber = 3, secondaryDerivationID, secondary = 0, returnESK } = {}) => {
   let flags = 0;
-  if (derivationID) flags |= AppEncryptionRequestDetails.FLAG_HAS_DERIVATION_ID.toNumber();
+  if (secondaryDerivationID) flags |= AppEncryptionRequestDetails.FLAG_HAS_SECONDARY_DERIVATION_ID.toNumber();
   if (returnESK) flags |= AppEncryptionRequestDetails.FLAG_RETURN_ESK.toNumber();
   return AppEncryptionRequestDetails.fromJson({
     version: 1,
     flags,
     derivationnumber: derivationNumber,
-    derivationid: derivationID
-      ? CompactIAddressObject.fromAddress(derivationID).toJson()
+    secondaryderivationid: secondaryDerivationID
+      ? CompactIAddressObject.fromAddress(secondaryDerivationID).toJson()
       : undefined,
     secondaryderivationnumber: secondary,
   });
@@ -86,12 +86,12 @@ describe("app encryption keys", function () {
     });
   });
 
-  it("refuses a derivationID until Desktop supports it", async function () {
+  it("refuses a secondaryDerivationID until Desktop supports it", async function () {
     const { api, calls } = createApi();
 
     await assert.rejects(
-      derive(api, appKeysRequest({ derivationID: DERIVATION_ID, secondary: 7 })),
-      /derivationID are not supported yet/
+      derive(api, appKeysRequest({ secondaryDerivationID: DERIVATION_ID, secondary: 7 })),
+      /secondaryDerivationID are not supported yet/
     );
     assert.strictEqual(calls.length, 0);
   });
