@@ -44,7 +44,7 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@bitgo/utxo-lib": "git+https://github.com/VerusCoin/BitGoJS.git#2b0f428afbdbc0aa9541aa60b310c8f4c41fd2c5",
+    "@bitgo/utxo-lib": "git+https://github.com/VerusCoin/BitGoJS#344d6ce16d67200963bce97c0b0b9eded35d61c7",
     "@electron/remote": "1.1.0",
     "@noble/curves": "1.2.0",
     "@xmldom/xmldom": "0.9.10",
