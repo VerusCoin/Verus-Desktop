@@ -1,4 +1,4 @@
-const {GenericRequest} = require('verus-typescript-primitives');
+const {GenericRequest, VerifiableSignatureData} = require('verus-typescript-primitives');
 
 module.exports = api => {
   /**
@@ -6,6 +6,11 @@ module.exports = api => {
    * @param {GenericRequest} Request
    */
   api.native.verusid.generic.verify_generic_request = async (coin, request) => {
+    
+    if (!request.signature.version.eq(VerifiableSignatureData.DEFAULT_VERSION)) {
+      return {verified: false, message: 'Unsupported signature version'};
+    }
+
     const verified = await api.native.verify_hash(
       coin,
       request.signature.identityID.toIAddress(),
@@ -14,7 +19,7 @@ module.exports = api => {
     );
     return verified ? {verified} : {verified, message: 'Failed to verify signature'};
   };
-
+  
   api.setPost('/native/verusid/generic/verify_generic_request', async (req, res) => {
     const {chainTicker, request, capability} = req.body;
     const loginConsentCaller =
