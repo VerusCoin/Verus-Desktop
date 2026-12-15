@@ -15,6 +15,7 @@ import {
 } from './daemonHelpers';
 import {
   AddressUtxo,
+  assertGiftIdentitySupported,
   getCurrencyDisplay,
   getNativeBalance,
   isSpendableUtxo,
@@ -127,6 +128,8 @@ const getFundingIdentity = async (
   if ((identity.primaryaddresses ?? []).includes(cardAddress)) {
     throw new Error(`${fullyQualifiedName} is already on this gift card.`);
   }
+
+  assertGiftIdentitySupported(identity);
 
   const utxosRes = await rpc.getAddressUtxos({addresses: [identityAddress], friendlynames: true});
   const utxos = (unwrapRpc(utxosRes) ?? []) as AddressUtxo[];

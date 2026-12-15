@@ -10,7 +10,7 @@ const {
 const {
   SPENDABLE_KEY_CLAIM_FEE_SATS,
   SPENDABLE_KEY_CLAIM_NON_NATIVE_FEE_SATS,
-  selectFeeUtxos,
+  selectUtxosForAmount,
 } = require("../routes/api/native/verusid/generic/spendableKeyHelpers");
 
 const TOKEN_ID = "i5f5njYtso65186mo5WHMkRme9YG6hrZE2";
@@ -89,18 +89,18 @@ describe("gift card funding broadcast", function () {
 });
 
 describe("claim fee UTXOs", function () {
-  it("picks the smallest single UTXO that covers the fee", function () {
+  it("spends the smallest UTXOs first, whatever order they are listed in", function () {
     const utxos = [utxo(500000, 0), utxo(10000, 1), utxo(20000, 2)];
-    assert.deepEqual(selectFeeUtxos(utxos, 10000n), [utxos[1]]);
-    assert.deepEqual(selectFeeUtxos(utxos, 15000n), [utxos[2]]);
+    assert.deepEqual(selectUtxosForAmount(utxos, 10000n), [utxos[1]]);
+    assert.deepEqual(selectUtxosForAmount(utxos, 15000n), [utxos[1], utxos[2]]);
   });
 
-  it("adds up small UTXOs only when no single one covers the fee", function () {
-    const utxos = [utxo(6000, 0), utxo(3000, 1), utxo(4000, 2)];
-    assert.equal(
-      selectFeeUtxos(utxos, 10000n).reduce((total, used) => total + used.satoshis, 0) >= 10000,
-      true
-    );
-    assert.equal(selectFeeUtxos([utxo(3000, 0)], 10000n), null);
+  it("adds a small gift to the fee output, so nothing too small to sweep is left", function () {
+    const utxos = [utxo(10000, 0), utxo(3000, 1)];
+    assert.deepEqual(selectUtxosForAmount(utxos, 10000n), [utxos[1], utxos[0]]);
+  });
+
+  it("returns null when the UTXOs cannot cover the fee", function () {
+    assert.strictEqual(selectUtxosForAmount([utxo(4000, 0), utxo(5000, 1)], 10000n), null);
   });
 });

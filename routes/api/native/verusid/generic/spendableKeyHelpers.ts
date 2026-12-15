@@ -3,7 +3,11 @@ import {promisify} from 'util';
 
 import {smarttxs} from '@bitgo/utxo-lib';
 import {entropyToMnemonic} from 'bip39';
-import {SpendableKeyDetailsOrdinalVDXFObject, toIAddress} from 'verus-typescript-primitives';
+import {
+  IDENTITY_FLAG_TOKENIZED_CONTROL,
+  SpendableKeyDetailsOrdinalVDXFObject,
+  toIAddress,
+} from 'verus-typescript-primitives';
 import {VerusdRpcInterface} from 'verusd-rpc-ts-client';
 
 import {VRPC_ENDPOINTS} from '../../../utils/constants/urls';
@@ -16,6 +20,16 @@ const {ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('../../../utils/constants/dev
 
 // Ported from Verus Mobile's src/utils/spendableKey/spendableKey.js, keeping its function names.
 // Shared by the gift card routes: create, unlock, discover, claim and fund.
+
+export const giftIdentityControlError = (identity: {flags?: unknown}): string | null =>
+  Number(identity.flags) & IDENTITY_FLAG_TOKENIZED_CONTROL.toNumber()
+    ? 'An identity with a control token cannot be given or claimed as a gift.'
+    : null;
+
+export const assertGiftIdentitySupported = (identity: {flags?: unknown}): void => {
+  const reason = giftIdentityControlError(identity);
+  if (reason) throw new Error(reason);
+};
 
 export const SPENDABLE_KEY_CLAIM_FEE_SATS = 10000n;
 export const SPENDABLE_KEY_CLAIM_NON_NATIVE_FEE_SATS = 20000n;
@@ -220,8 +234,12 @@ export const selectUtxosForAmount = (
 
   const selected: AddressUtxo[] = [];
   let total = 0n;
+  const candidates = [...utxos].sort((a, b) => {
+    const difference = getUtxoSats(a) - getUtxoSats(b);
+    return difference < 0n ? -1 : difference > 0n ? 1 : 0;
+  });
 
-  for (const utxo of utxos) {
+  for (const utxo of candidates) {
     selected.push(utxo);
     total += getUtxoSats(utxo);
 
@@ -229,23 +247,6 @@ export const selectUtxosForAmount = (
   }
 
   return null;
-};
-
-// Fee inputs for one identity update: the smallest single UTXO that covers the fee, else the
-// smallest UTXOs together. Funding leaves one fee output per identity, so each update takes one
-// of those and leaves the gift's larger outputs for the sweep.
-export const selectFeeUtxos = (
-  utxos: AddressUtxo[],
-  amountSats: bigint,
-  getUtxoSats: GetUtxoSats = utxo => BigInt(utxo.satoshis || 0)
-): AddressUtxo[] | null => {
-  const sorted = [...utxos].sort((a, b) => {
-    const difference = getUtxoSats(a) - getUtxoSats(b);
-    return difference < 0n ? -1 : difference > 0n ? 1 : 0;
-  });
-  const single = sorted.find(utxo => getUtxoSats(utxo) >= amountSats);
-
-  return single != null ? [single] : selectUtxosForAmount(sorted, amountSats, getUtxoSats);
 };
 
 export const removeUtxos = (utxos: AddressUtxo[], used: AddressUtxo[]): AddressUtxo[] => {

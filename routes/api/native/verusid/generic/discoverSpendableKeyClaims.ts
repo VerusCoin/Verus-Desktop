@@ -19,6 +19,7 @@ import {
   getNativeBalance,
   getSweepClaimFee,
   getUtxoNativeSatoshis,
+  giftIdentityControlError,
   hasNonNativeBalance,
   IdentityClaim,
   isPureNativeUtxo,
@@ -187,6 +188,61 @@ const enrichIdentityResult = async (
   }
 };
 
+export interface IdentityAuthorityIssue {
+  label: 'Recovery ID' | 'Revocation ID';
+  authority: string;
+  authorityDisplay: string;
+}
+
+const getAuthorityDisplayName = async (
+  rpc: VerusdRpcInterface,
+  systemName: string,
+  authority: string
+): Promise<string> => {
+  try {
+    const result = (unwrapRpc(await rpc.getIdentity(authority)) ?? {}) as IdentityResult;
+
+    validateLookupBinding(
+      systemName,
+      authority,
+      result.identity?.identityaddress,
+      result.fullyqualifiedname
+    );
+
+    return result.fullyqualifiedname || authority;
+  } catch (e) {
+    console.warn(e instanceof Error ? e.message : e);
+    return authority;
+  }
+};
+
+// Mobile's getIdentityAuthorityIssues: another identity that can still recover or revoke this
+// one after it is claimed. The claim screen names each one in a warning.
+export const getIdentityAuthorityIssues = async (
+  rpc: VerusdRpcInterface,
+  systemName: string,
+  claim: IdentityClaim
+): Promise<IdentityAuthorityIssue[]> => {
+  const identity = getIdentityFromResult(claim.result);
+  const authorities: [IdentityAuthorityIssue['label'], string | undefined][] = [
+    ['Recovery ID', identity.recoveryauthority],
+    ['Revocation ID', identity.revocationauthority],
+  ];
+  const issues: IdentityAuthorityIssue[] = [];
+
+  for (const [label, authority] of authorities) {
+    if (!authority || authority === claim.identityAddress) continue;
+
+    issues.push({
+      label,
+      authority,
+      authorityDisplay: await getAuthorityDisplayName(rpc, systemName, authority),
+    });
+  }
+
+  return issues;
+};
+
 const enrichIdentityResults = (
   rpc: VerusdRpcInterface,
   systemName: string,
@@ -205,7 +261,7 @@ const getClaimableIdentities = (
       const identity = getIdentityFromResult(result);
       const primaryAddresses = identity.primaryaddresses ?? [];
       const active = result.status == null || result.status === 'active';
-      let unsupportedReason: string | null = null;
+      let unsupportedReason = giftIdentityControlError(identity);
 
       if (!active) {
         unsupportedReason = 'Identity is not active.';
@@ -564,11 +620,14 @@ export default (api: any) => {
         name,
         amount: satsToCoins(satoshis),
       })),
-      identities: identities.map(({identityAddress, fullyQualifiedName, unsupportedReason}) => ({
-        identityAddress,
-        fullyQualifiedName,
-        unsupportedReason,
-      })),
+      identities: await Promise.all(
+        identities.map(async identity => ({
+          identityAddress: identity.identityAddress,
+          fullyQualifiedName: identity.fullyQualifiedName,
+          unsupportedReason: identity.unsupportedReason,
+          authorityIssues: await getIdentityAuthorityIssues(rpc, ROOT_SYSTEM_NAME, identity),
+        }))
+      ),
       redeemed,
       claimInfo: redeemed ? getGiftCardClaimInfo(deltas, address, identityClaims) : null,
       identityLookupError,

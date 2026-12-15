@@ -10,6 +10,7 @@ import {getRootRpc, IdentityResult, isRAddress, satsToCoins, unwrapRpc} from './
 import {CurrencyClaim, discoverSpendableKeyClaims} from './discoverSpendableKeyClaims';
 import {
   AddressUtxo,
+  assertGiftIdentitySupported,
   getIdentityFeeUtxos,
   getIdentityLookupRpc,
   getNativeBalance,
@@ -19,7 +20,7 @@ import {
   IdentityClaim,
   isPureNativeUtxo,
   removeUtxos,
-  selectFeeUtxos,
+  selectUtxosForAmount,
   shouldCombineIdentityWithSweep,
   SPENDABLE_KEY_CLAIM_FEE_SATS,
   spendableKeyDetailsOrdinalToMnemonic,
@@ -396,6 +397,7 @@ const applyClaimedIdentityAddresses = ({
   privateAddress,
   removePrivateAddress,
 }: ClaimIdentityTarget & {identity: ClaimIdentity}): void => {
+  assertGiftIdentitySupported(identity);
   identity.setPrimaryAddresses([destinationAddress]);
 
   if (privateAddress) {
@@ -404,6 +406,12 @@ const applyClaimedIdentityAddresses = ({
     identity.privateAddresses = [];
   }
 };
+
+// Replacing the primary key gives the wallet exclusive control only if the identity is its own
+// recovery and revocation authority. Otherwise someone else can still take the identity back.
+const controlsClaimedIdentity = (identity: ClaimIdentity, address: string): boolean =>
+  identity.recoveryAuthority.toAddress() === address &&
+  identity.revocationAuthority.toAddress() === address;
 
 const buildSweepTransaction = async ({
   rpc,
@@ -486,21 +494,30 @@ const buildCombinedIdentityAndSweepTransaction = async ({
   target: ClaimIdentityTarget;
   availableUtxos: AddressUtxo[];
 }): Promise<ClaimTransaction> => {
+  const updatableIdentity = await getUpdatableIdentity(rpc, identity.result);
+
+  // The card's funds only go to the identity when no one else can revoke or recover it.
+  // Otherwise they go to the wallet's own address, like Verus Mobile.
+  const selfControlled = controlsClaimedIdentity(
+    updatableIdentity.identity,
+    identity.identityAddress
+  );
+
   const fundingUtxos = uniqueUtxos(availableUtxos);
   const {feeCoins, outputs} = getSweepOutputPlan({
     system,
-    destinationAddress: identity.identityAddress,
+    destinationAddress: selfControlled ? identity.identityAddress : target.destinationAddress,
     availableUtxos: fundingUtxos,
     includesIdentityUpdate: true,
   });
-
-  const updatableIdentity = await getUpdatableIdentity(rpc, identity.result);
 
   applyClaimedIdentityAddresses({identity: updatableIdentity.identity, ...target});
 
   const spentIdentityUtxos = getIdentityUtxosUsed(identity, fundingUtxos);
   const changeAddress =
-    spentIdentityUtxos.length > 0 ? identity.identityAddress : target.destinationAddress;
+    selfControlled && spentIdentityUtxos.length > 0
+      ? identity.identityAddress
+      : target.destinationAddress;
   const updateTx = await createUpdateIdentityWithCurrencyTransferTx({
     verusId,
     systemId: system.systemId,
@@ -627,8 +644,10 @@ export const preflightSpendableKeyClaim = async ({
   for (let i = 0; i < system.identities.length; i++) {
     const identity = system.identities[i];
     const feeCandidates = availableUtxos.filter(isPureNativeUtxo(system.systemId));
-    const feeUtxos = selectFeeUtxos(feeCandidates, SPENDABLE_KEY_CLAIM_FEE_SATS, utxo =>
-      getUtxoNativeSatoshis(system.systemId, utxo)
+    const feeUtxos = selectUtxosForAmount(
+      feeCandidates,
+      SPENDABLE_KEY_CLAIM_FEE_SATS,
+      utxo => getUtxoNativeSatoshis(system.systemId, utxo)
     );
     const combineIdentityWithSweep = shouldCombineIdentityWithSweep(
       system.systemId,
@@ -738,12 +757,21 @@ export const preflightSpendableKeyClaim = async ({
     });
   }
 
-  const sweepTransaction = await buildSweepTransaction({
-    rpc,
-    system,
-    destinationAddress: target.destinationAddress,
-    availableUtxos,
-  });
+  // What is left after the identities can be too small to pay its own sweep fee, such as a spare
+  // fee output. It stays on the card, so it cannot stop the claim of everything else.
+  const leftoverTooSmallToSweep =
+    transactions.length > 0 &&
+    !hasNonNativeBalance(system.systemId, availableUtxos) &&
+    getNativeBalance(system.systemId, availableUtxos) <= getSweepClaimFee(false, false);
+
+  const sweepTransaction = leftoverTooSmallToSweep
+    ? null
+    : await buildSweepTransaction({
+        rpc,
+        system,
+        destinationAddress: target.destinationAddress,
+        availableUtxos,
+      });
 
   if (sweepTransaction != null) {
     transactions.push(sweepTransaction);
