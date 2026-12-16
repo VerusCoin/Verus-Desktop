@@ -36,6 +36,9 @@ export default (api: any) => {
    * Derives an app's encryption keys like Verus Mobile (appEncryptionRequestHandler.js): from the
    * user's own z spending key (the identity's private address, which stays in the wallet),
    * fromid = the user, toid = the app's scope, encryptionindex = derivationNumber.
+   * With a secondaryDerivationID the app's key is only a step: a second derivation starts from it,
+   * toid = the secondaryDerivationID, encryptionindex = secondaryDerivationNumber, and only that
+   * second result is returned.
    */
   api.native.verusid.generic.execute_app_encryption_request = async (
     coin: string,
@@ -43,13 +46,11 @@ export default (api: any) => {
     fromID: string,
     toID: string
   ): Promise<AppEncryptionResult> => {
-    // A secondaryDerivationID asks for a second derivation, which Desktop doesn't do.
-    // Answering it would hand over the wrong keys.
-    if (detail.hasSecondaryDerivationID()) {
-      throw new Error('App encryption requests with a secondaryDerivationID are not supported yet.');
-    }
-
+    const nested = detail.hasSecondaryDerivationID();
     const encryptionIndex = checkedIndex(detail.derivationNumber, 'derivation number');
+    const secondaryIndex = nested
+      ? checkedIndex(detail.secondaryDerivationNumber, 'secondary derivation number')
+      : null;
     const returnSecret = detail.returnESK(detail.flags);
 
     const identity: Identity = await api.native.get_identity(coin, fromID);
@@ -59,13 +60,29 @@ export default (api: any) => {
       throw new Error(`Identity ${fromID} has no private address to derive app keys from.`);
     }
 
-    const keys: ZGetEncryptionAddressResult = await api.native.z_get_encryption_address(coin, {
+    // The app's key is always derived first. A second derivation needs its spending key.
+    let keys: ZGetEncryptionAddressResult = await api.native.z_get_encryption_address(coin, {
       address: zaddress,
       fromid: fromID,
       toid: toID,
       encryptionindex: encryptionIndex,
-      returnsecret: returnSecret,
+      returnsecret: nested || returnSecret,
     });
+
+    if (nested) {
+      if (!keys || !keys.extendedspendingkey) {
+        throw new Error('Unable to derive encryption channel keys.');
+      }
+
+      // The first result stays here; only the second one is checked and returned.
+      keys = await api.native.z_get_encryption_address(coin, {
+        rootkey: keys.extendedspendingkey,
+        fromid: fromID,
+        toid: detail.secondaryDerivationID.toIAddress(),
+        encryptionindex: secondaryIndex,
+        returnsecret: returnSecret,
+      });
+    }
 
     if (!keys || !/^[0-9a-f]{64}$/i.test(keys.ivk) || !keys.extendedviewingkey || !keys.address) {
       throw new Error('Incomplete key derivation result.');

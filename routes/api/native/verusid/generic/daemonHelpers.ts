@@ -17,6 +17,9 @@ export interface IdentityDefinition {
   identityaddress?: string;
   primaryaddresses?: string[];
   minimumsignatures?: number;
+  recoveryauthority?: string;
+  revocationauthority?: string;
+  flags?: number;
   name?: string;
   parent?: string;
   fullyqualifiedname?: string;
