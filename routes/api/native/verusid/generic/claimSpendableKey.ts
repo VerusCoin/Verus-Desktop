@@ -8,6 +8,7 @@ import {assertIndex, assertRootSystem, parseGenericRequestHex} from '../../../ut
 
 import {getRootRpc, IdentityResult, isRAddress, satsToCoins, unwrapRpc} from './daemonHelpers';
 import {CurrencyClaim, discoverSpendableKeyClaims} from './discoverSpendableKeyClaims';
+import {addFeeSats, summarizeNetworkFees} from './networkFees';
 import {
   AddressUtxo,
   assertGiftIdentitySupported,
@@ -87,6 +88,7 @@ interface ClaimTransaction {
   identity?: {identityAddress: string; fullyQualifiedName?: string};
   outputs: OutputSummary[];
   includesSweep?: boolean;
+  fees: Record<string, string | number>;
 }
 
 export interface ClaimResult {
@@ -265,6 +267,15 @@ const getNativeFeeSatsFromDeltas = (
   const sats = BigInt(nativeDelta.toString());
 
   return sats < 0n ? -sats : sats;
+};
+
+const verifiedIdentityFees = (
+  updateTx: {fundingApproval?: {fees: Record<string, string>; nativeFee: string}},
+  systemId: string
+): Record<string, string> => {
+  if (updateTx.fundingApproval == null) throw new Error('The claim fee has not been verified.');
+
+  return {...updateTx.fundingApproval.fees, [systemId]: updateTx.fundingApproval.nativeFee};
 };
 
 const getIdentityUtxosUsed = (identity: IdentityClaim, usedUtxos: AddressUtxo[]): AddressUtxo[] => {
@@ -475,6 +486,7 @@ const buildSweepTransaction = async ({
     inputs: getUsedUtxos(fundedTxHex, availableUtxos),
     claimWif: system.claimWif,
     outputs: toOutputSummaries(outputs),
+    fees: {...validation.fees},
   };
 };
 
@@ -549,6 +561,7 @@ const buildCombinedIdentityAndSweepTransaction = async ({
       ...getIdentityBalanceOutputSummaries(system, identity, spentIdentityUtxos),
     ],
     includesSweep: true,
+    fees: verifiedIdentityFees(updateTx, system.systemId),
   };
 };
 
@@ -612,6 +625,7 @@ const buildIdentityTransactionWithIdentityFee = async ({
       fullyQualifiedName: identity.fullyQualifiedName,
     },
     outputs: [...changeOutputs, ...getIdentityBalanceOutputSummaries(system, identity, feeUtxos)],
+    fees: verifiedIdentityFees(updateTx, system.systemId),
   };
 };
 
@@ -755,6 +769,7 @@ export const preflightSpendableKeyClaim = async ({
         fullyQualifiedName: identity.fullyQualifiedName,
       },
       outputs: getIdentityBalanceOutputSummaries(system, identity),
+      fees: verifiedIdentityFees(updateTx, system.systemId),
     });
   }
 
@@ -918,14 +933,14 @@ const assertExpectedCurrencies = (
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default (api: any) => {
   // privateAddress: a z-address sets it on claimed IDs, null removes theirs, undefined keeps it.
-  api.native.verusid.generic.claim_spendable_key = async (
+  const planSpendableKeyClaim = async (
     request: GenericRequest,
     detailIndex: number,
     password: string | undefined,
     destinationAddress: string,
     privateAddress: string | null | undefined,
     expectedCurrencies: ExpectedCurrency[]
-  ): Promise<{results: ClaimResult[]}> => {
+  ) => {
     if (!isRAddress(destinationAddress)) {
       throw new Error('The destination must be a transparent R-address.');
     }
@@ -968,12 +983,64 @@ export default (api: any) => {
         removePrivateAddress: privateAddress === null,
       },
     });
+    const feeSats = new Map<string, bigint>();
+
+    for (const transaction of transactions) addFeeSats(feeSats, transaction.fees);
+
+    return {
+      rpc,
+      verusId,
+      transactions,
+      networkFee: await summarizeNetworkFees(api, ROOT_SYSTEM_NAME, feeSats),
+    };
+  };
+
+  api.native.verusid.generic.preview_spendable_key_claim = async (
+    request: GenericRequest,
+    detailIndex: number,
+    password: string | undefined,
+    destinationAddress: string,
+    privateAddress: string | null | undefined,
+    expectedCurrencies: ExpectedCurrency[]
+  ) =>
+    (
+      await planSpendableKeyClaim(
+        request,
+        detailIndex,
+        password,
+        destinationAddress,
+        privateAddress,
+        expectedCurrencies
+      )
+    ).networkFee;
+
+  api.native.verusid.generic.claim_spendable_key = async (
+    request: GenericRequest,
+    detailIndex: number,
+    password: string | undefined,
+    destinationAddress: string,
+    privateAddress: string | null | undefined,
+    expectedCurrencies: ExpectedCurrency[],
+    approvedNetworkFee: unknown
+  ): Promise<{results: ClaimResult[]}> => {
+    const {rpc, verusId, transactions, networkFee} = await planSpendableKeyClaim(
+      request,
+      detailIndex,
+      password,
+      destinationAddress,
+      privateAddress,
+      expectedCurrencies
+    );
+
+    if (approvedNetworkFee !== networkFee.label) {
+      throw new Error('The network fee changed. Review the claim again.');
+    }
 
     return {results: await broadcastSpendableKeyClaim({rpc, verusId, transactions})};
   };
 
   api.setPost(
-    '/native/verusid/generic/claim_spendable_key',
+    '/native/verusid/generic/preview_spendable_key_claim',
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async (req: any, res: any) => {
       const {
@@ -989,13 +1056,51 @@ export default (api: any) => {
       try {
         assertRootSystem(chainTicker, 'spendable key');
 
-        const result = await api.native.verusid.generic.claim_spendable_key(
+        const result = await api.native.verusid.generic.preview_spendable_key_claim(
           parseGenericRequestHex(request),
           detailIndex,
           password,
           destinationAddress,
           privateAddress,
           expectedCurrencies
+        );
+
+        res.send(JSON.stringify({msg: 'success', result}));
+      } catch (e) {
+        res.send(
+          JSON.stringify({msg: 'error', result: e instanceof Error ? e.message : String(e)})
+        );
+      }
+    },
+    true
+  );
+
+  api.setPost(
+    '/native/verusid/generic/claim_spendable_key',
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    async (req: any, res: any) => {
+      const {
+        chainTicker,
+        request,
+        detailIndex,
+        password,
+        destinationAddress,
+        privateAddress,
+        expectedCurrencies,
+        networkFee,
+      } = req.body;
+
+      try {
+        assertRootSystem(chainTicker, 'spendable key');
+
+        const result = await api.native.verusid.generic.claim_spendable_key(
+          parseGenericRequestHex(request),
+          detailIndex,
+          password,
+          destinationAddress,
+          privateAddress,
+          expectedCurrencies,
+          networkFee
         );
 
         res.send(

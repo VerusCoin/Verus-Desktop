@@ -9,19 +9,20 @@ import {MIN_IDENTITY_UPDATE_EXPIRY_DELTA} from 'verusid-ts-client';
 
 import {encryptCredentialsInContentMultiMap} from '../../../utils/credentials/encryptCredentials';
 import {ZGetEncryptionAddressArgs, ZGetEncryptionAddressResult} from '../../zgetencryptionaddress';
+import {identityUpdateFeeSats, summarizeNetworkFees} from '../generic/networkFees';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {assertValidSignatureRule} = require('../../identityUpdatePolicy');
 // dev_options.ts uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const {ROOT_SYSTEM_ID} = require('../../../utils/constants/dev_options');
+const {IS_TESTNET, ROOT_SYSTEM_ID} = require('../../../utils/constants/dev_options');
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 module.exports = (api: any) => {
-  api.native.verusid.identity.execute_identity_update_request = async (
+  const prepareIdentityUpdate = async (
     coin: string,
     detail: IdentityUpdateRequestDetails
-  ) => {
+  ): Promise<object> => {
     // Replace any values that need to be encrypted before updating the identity.
     if (!detail.identity) {
       throw new Error('IdentityUpdateRequest does not contain an identity.');
@@ -29,7 +30,7 @@ module.exports = (api: any) => {
 
     // Find the identity by its address like Verus Mobile, since a sub-ID can have the same name
     // as another identity. Generic requests only run on VRSC or VRSCTEST.
-    const address = detail.getIdentityAddress(coin === 'VRSCTEST');
+    const address = detail.getIdentityAddress(IS_TESTNET);
 
     // Change the identity name in the detail to include `@` at the end so that it is valid
     // for the updateidentity daemon call.
@@ -125,16 +126,84 @@ module.exports = (api: any) => {
     );
     assertValidSignatureRule({...identity.identity, ...changedFields});
 
-    const txid = await api.native.update_identity(coin, jsonidentity);
+    return jsonidentity;
+  };
+
+  const identityUpdateNetworkFee = async (coin: string, jsonidentity: object) => {
+    const feeSats = await identityUpdateFeeSats(api, coin, jsonidentity);
+    const summary = await summarizeNetworkFees(api, coin, feeSats);
+    const feeOffer = feeSats == null ? undefined : summary.fees?.[0]?.amount;
+
+    return {summary, feeOffer: feeOffer == null ? undefined : Number(feeOffer)};
+  };
+
+  api.native.verusid.identity.preview_identity_update_request = async (
+    coin: string,
+    detail: IdentityUpdateRequestDetails
+  ) => {
+    const jsonidentity = await prepareIdentityUpdate(coin, detail);
+
+    return (await identityUpdateNetworkFee(coin, jsonidentity)).summary;
+  };
+
+  api.native.verusid.identity.execute_identity_update_request = async (
+    coin: string,
+    detail: IdentityUpdateRequestDetails,
+    approvedNetworkFee: unknown
+  ) => {
+    const jsonidentity = await prepareIdentityUpdate(coin, detail);
+    const {summary, feeOffer} = await identityUpdateNetworkFee(coin, jsonidentity);
+
+    if (approvedNetworkFee !== summary.label) {
+      throw new Error('The network fee changed. Review the update again.');
+    }
+
+    const txid = await api.native.update_identity(
+      coin,
+      jsonidentity,
+      false,
+      false,
+      feeOffer,
+      undefined,
+      {redactLogs: true}
+    );
 
     return {txid: txid};
   };
 
   api.setPost(
-    '/native/verusid/identity/execute_identity_update_request',
+    '/native/verusid/identity/preview_identity_update_request',
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async (req: any, res: any) => {
       const {chainTicker, detailJSON} = req.body;
+
+      try {
+        if (
+          req?.api_header?.app_id === 'VERUS_LOGIN_CONSENT_UI' &&
+          !api.loginConsentUi.hasPendingDetail('identity-update', detailJSON)
+        ) {
+          throw new Error('This request detail is not part of the focused login-consent request');
+        }
+
+        const result = await api.native.verusid.identity.preview_identity_update_request(
+          chainTicker,
+          IdentityUpdateRequestDetails.fromJson(detailJSON)
+        );
+
+        res.send(JSON.stringify({msg: 'success', result}));
+      } catch (e) {
+        res.send(
+          JSON.stringify({msg: 'error', result: e instanceof Error ? e.message : String(e)})
+        );
+      }
+    }
+  );
+
+  api.setPost(
+    '/native/verusid/identity/execute_identity_update_request',
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    async (req: any, res: any) => {
+      const {chainTicker, detailJSON, networkFee} = req.body;
       let pendingDetail = null;
 
       try {
@@ -143,7 +212,8 @@ module.exports = (api: any) => {
         const detail = IdentityUpdateRequestDetails.fromJson(detailJSON);
         const result = await api.native.verusid.identity.execute_identity_update_request(
           chainTicker,
-          detail
+          detail,
+          networkFee
         );
 
         pendingDetail?.consume();

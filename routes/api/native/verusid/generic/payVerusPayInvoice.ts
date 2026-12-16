@@ -20,6 +20,7 @@ import {
   unwrapRpc,
   waitForOperationTxid,
 } from './daemonHelpers';
+import {sendCurrencyFeeSats, summarizeNetworkFees} from './networkFees';
 
 // dev_options.ts uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -43,6 +44,7 @@ const PAYMENT_FIELDS = [
   'tag',
   'source',
   'sourceName',
+  'networkFee',
 ] as const;
 
 // A sendcurrency source (R*, *, or a VerusID's i-address) and its balance in the invoice currency.
@@ -62,6 +64,7 @@ export interface VerusPayInvoicePayment {
   tag?: string;
   source: string | null;
   sourceName: string | null;
+  networkFee: string | null;
 }
 
 interface VerusPayInvoiceChoices {
@@ -324,11 +327,18 @@ export const preflightVerusPayInvoice = async (
     ...(details.isTagged() ? {tag: details.tag.toXAddress()} : {}),
     source: source?.source ?? null,
     sourceName: source?.name ?? null,
+    networkFee: null,
   };
 
   // A dry run checks the output the way the daemon will send it.
   if (payment.amount != null && payment.address != null && payment.source != null) {
-    await dryRunSendCurrency(api, payment.source, [getVerusPayInvoiceOutput(payment)]);
+    const template = await dryRunSendCurrency(api, payment.source, [
+      getVerusPayInvoiceOutput(payment),
+    ]);
+
+    payment.networkFee = (
+      await summarizeNetworkFees(api, ROOT_SYSTEM_NAME, sendCurrencyFeeSats(template as {feeamount?: number}))
+    ).label;
   }
 
   return {
