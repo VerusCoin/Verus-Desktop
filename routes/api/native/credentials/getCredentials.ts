@@ -58,7 +58,8 @@ export default (api: any) => {
       IDENTITY_CREDENTIAL.vdxfid,
       {
         uint256: ivk,
-      }
+      },
+      {redactLogs: true}
     );
 
     if (!credentialKeyResult.vdxfid) {

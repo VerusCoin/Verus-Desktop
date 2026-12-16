@@ -55,6 +55,7 @@ const IRREVERSIBLE_ROUTE_SPECS = Object.freeze({
   // card's key. The route refuses unless the card still holds exactly expectedCurrencies.
   "/native/verusid/generic/claim_spendable_key": spec("Claim a gift card", [
     "chainTicker", "expectedCurrencies", "destinationAddress", "privateAddress", "detailIndex",
+    "networkFee",
   ], {
     allowedCallerIds: [MAIN_APPLICATION_ID, LOGIN_CONSENT_APPLICATION_ID],
     alwaysRestrictCaller: true,
@@ -62,7 +63,7 @@ const IRREVERSIBLE_ROUTE_SPECS = Object.freeze({
   // The request is left out: only these fields are paid, after the route checks them against it.
   "/native/verusid/generic/pay_veruspay_invoice": spec("Pay a VerusPay invoice", [
     "chainTicker", "currency", "currencyId", "amount", "destination", "address", "tag", "source",
-    "sourceName",
+    "sourceName", "networkFee",
   ], {
     allowedCallerIds: [MAIN_APPLICATION_ID, LOGIN_CONSENT_APPLICATION_ID],
     alwaysRestrictCaller: true,
@@ -539,7 +540,7 @@ const formatDataPacketDetails = (body, failOnTruncation) => {
 const formatIdentityUpdateDetails = (body, failOnTruncation) => {
   const detail = isPlainObject(body.detailJSON) ? body.detailJSON : {};
   const identity = isPlainObject(detail.identity) ? detail.identity : {};
-  const summary = addPresentFields({}, body, [["chainTicker", "chainTicker"]]);
+  const summary = addPresentFields({}, body, [["chainTicker", "chainTicker"], ["networkFee", "networkFee"]]);
   addPresentFields(summary, detail, [["systemId", "systemid"], ["expiryHeight", "expiryheight"]]);
   summary.identity = addPresentFields({}, identity, [
     ["name", "name"],

@@ -53,11 +53,15 @@ export async function encryptCredentialsInContentMultiMap(
         // Replace the credential with the encrypted data descriptor.
         const credential = valueType as Credential;
 
-        const signdataResult = await api.native.sign_data(coin, {
-          address: address,
-          vdxfdata: {[vdxfkey]: credential.toJson()},
-          encrypttoaddress: encryptionAddress,
-        });
+        const signdataResult = await api.native.sign_data(
+          coin,
+          {
+            address: address,
+            vdxfdata: {[vdxfkey]: credential.toJson()},
+            encrypttoaddress: encryptionAddress,
+          },
+          {redactLogs: true}
+        );
 
         if (!signdataResult) {
           throw new Error('Failed to encrypt the credential.');
@@ -82,7 +86,8 @@ export async function encryptCredentialsInContentMultiMap(
     IDENTITY_CREDENTIAL.vdxfid,
     {
       uint256: ivk,
-    }
+    },
+    {redactLogs: true}
   );
 
   if (!credentialKeyResult || !credentialKeyResult.vdxfid) {
