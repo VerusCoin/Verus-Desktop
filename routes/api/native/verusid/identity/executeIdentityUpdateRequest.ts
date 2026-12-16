@@ -1,4 +1,11 @@
-import {IdentityUpdateRequestDetails} from 'verus-typescript-primitives';
+import {
+  IDENTITY_CREDENTIAL,
+  IDENTITY_FLAG_ACTIVECURRENCY,
+  IDENTITY_FLAG_REVOKED,
+  IDENTITY_FLAG_TOKENIZED_CONTROL,
+  IdentityUpdateRequestDetails,
+} from 'verus-typescript-primitives';
+import {MIN_IDENTITY_UPDATE_EXPIRY_DELTA} from 'verusid-ts-client';
 
 import {encryptCredentialsInContentMultiMap} from '../../../utils/credentials/encryptCredentials';
 import {ZGetEncryptionAddressArgs, ZGetEncryptionAddressResult} from '../../zgetencryptionaddress';
@@ -6,6 +13,9 @@ import {ZGetEncryptionAddressArgs, ZGetEncryptionAddressResult} from '../../zget
 // identityUpdatePolicy.js uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {assertSingleSignatureIdentity} = require('../../identityUpdatePolicy');
+// dev_options.ts uses module.exports, so it can only be required.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const {ROOT_SYSTEM_ID} = require('../../../utils/constants/dev_options');
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 module.exports = (api: any) => {
@@ -31,28 +41,72 @@ module.exports = (api: any) => {
       throw new Error(`No identity found for ${address}.`);
     }
 
+    if (detail.containsSystem() && detail.systemID.toAddress() !== ROOT_SYSTEM_ID) {
+      throw new Error('The identity update request is for a different network.');
+    }
+
+    if (detail.expires()) {
+      const info = await api.native.callDaemon(coin, 'getinfo', []);
+      const height = info?.blocks;
+      const expiry = detail.expiryHeight.toNumber();
+
+      if (!Number.isSafeInteger(height) || height < 0) {
+        throw new Error('Unable to verify the current network height.');
+      }
+      if (!Number.isSafeInteger(expiry) || expiry < height + MIN_IDENTITY_UPDATE_EXPIRY_DELTA) {
+        throw new Error(
+          'This identity update request has expired or leaves fewer than four blocks for inclusion. Request a new update.'
+        );
+      }
+    }
+
+    if (detail.containsTxid() && detail.getTxidString() !== identity.txid) {
+      throw new Error('The identity changed after this update request was made. Request a new update.');
+    }
+
+    const currentFlags = Number(identity.identity.flags ?? 0);
+    const requestedFlags = detail.identity.containsFlags()
+      ? detail.identity.flags.toNumber()
+      : currentFlags;
+    const currencyOrControlBits =
+      IDENTITY_FLAG_ACTIVECURRENCY.toNumber() | IDENTITY_FLAG_TOKENIZED_CONTROL.toNumber();
+    const revokedUnderControlToken =
+      (currentFlags & IDENTITY_FLAG_REVOKED.toNumber()) !== 0 &&
+      (currentFlags & IDENTITY_FLAG_TOKENIZED_CONTROL.toNumber()) !== 0;
+
+    if (revokedUnderControlToken || ((currentFlags ^ requestedFlags) & currencyOrControlBits) !== 0) {
+      throw new Error(
+        'This identity operation requires currency or control-token authorization that this wallet cannot complete.'
+      );
+    }
+
+    // Like Verus Mobile, saved logins are only encrypted from the identity's content, never as an upload.
+    if (detail.containsSignData() && detail.signDataMap?.hasAddress(IDENTITY_CREDENTIAL.vdxfid)) {
+      throw new Error('Encrypted credentials in signDataMap are not supported.');
+    }
+
     // Same rule as update_id: Desktop only changes single-signature identities.
     assertSingleSignatureIdentity(identity.identity);
 
-    const zaddress = identity.identity.privateaddress;
-
-    if (!zaddress) {
-      throw new Error(`No z-address found for identity ${address}.`);
-    }
-
-    const args: ZGetEncryptionAddressArgs = {
-      address: zaddress,
-      fromid: address,
-      toid: address,
-    };
-
-    // Generate the viewing key and encryption address to encrypt the credentials.
-    const encryptionAddressInfo: ZGetEncryptionAddressResult =
-      await api.native.z_get_encryption_address(coin, args);
-
     const contentmultimap = detail.identity.contentMultiMap;
 
-    if (contentmultimap) {
+    if (contentmultimap && contentmultimap.kvContent.hasAddress(IDENTITY_CREDENTIAL.vdxfid)) {
+      const zaddress = identity.identity.privateaddress;
+
+      if (!zaddress) {
+        throw new Error(`No z-address found for identity ${address}.`);
+      }
+
+      const args: ZGetEncryptionAddressArgs = {
+        address: zaddress,
+        fromid: address,
+        toid: address,
+      };
+
+      // Generate the viewing key and encryption address to encrypt the credentials.
+      const encryptionAddressInfo: ZGetEncryptionAddressResult =
+        await api.native.z_get_encryption_address(coin, args);
+
       await encryptCredentialsInContentMultiMap(
         api,
         coin,
