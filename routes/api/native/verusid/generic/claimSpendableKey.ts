@@ -17,6 +17,7 @@ import {
   getSweepClaimFee,
   getUtxoNativeSatoshis,
   hasNonNativeBalance,
+  isLeftoverTooSmallToSweep,
   IdentityClaim,
   isPureNativeUtxo,
   removeUtxos,
@@ -409,7 +410,7 @@ const applyClaimedIdentityAddresses = ({
 
 // Replacing the primary key gives the wallet exclusive control only if the identity is its own
 // recovery and revocation authority. Otherwise someone else can still take the identity back.
-const controlsClaimedIdentity = (identity: ClaimIdentity, address: string): boolean =>
+export const controlsClaimedIdentity = (identity: ClaimIdentity, address: string): boolean =>
   identity.recoveryAuthority.toAddress() === address &&
   identity.revocationAuthority.toAddress() === address;
 
@@ -760,9 +761,7 @@ export const preflightSpendableKeyClaim = async ({
   // What is left after the identities can be too small to pay its own sweep fee, such as a spare
   // fee output. It stays on the card, so it cannot stop the claim of everything else.
   const leftoverTooSmallToSweep =
-    transactions.length > 0 &&
-    !hasNonNativeBalance(system.systemId, availableUtxos) &&
-    getNativeBalance(system.systemId, availableUtxos) <= getSweepClaimFee(false, false);
+    transactions.length > 0 && isLeftoverTooSmallToSweep(system.systemId, availableUtxos);
 
   const sweepTransaction = leftoverTooSmallToSweep
     ? null

@@ -5,6 +5,7 @@ import {smarttxs} from '@bitgo/utxo-lib';
 import {entropyToMnemonic} from 'bip39';
 import {
   IDENTITY_FLAG_TOKENIZED_CONTROL,
+  SpendableKeyDetails,
   SpendableKeyDetailsOrdinalVDXFObject,
   toIAddress,
 } from 'verus-typescript-primitives';
@@ -128,6 +129,8 @@ export const spendableKeyDetailsOrdinalToMnemonic = async (
     } catch {
       throw new Error('Unable to decrypt spendable key. Check the password and try again.');
     }
+  } else if (!details.encryptionFormat.eq(SpendableKeyDetails.ENCRYPTION_FORMAT_NONE)) {
+    throw new Error('Unsupported seed details encryption format.');
   }
 
   if (entropy.length !== ENTROPY_LEN) {
@@ -285,6 +288,10 @@ export const getSweepClaimFee = (hasNonNative: boolean, includesIdentityUpdate =
 
   return hasNonNative ? SPENDABLE_KEY_CLAIM_NON_NATIVE_FEE_SATS : SPENDABLE_KEY_CLAIM_FEE_SATS;
 };
+
+export const isLeftoverTooSmallToSweep = (systemId: string, utxos: AddressUtxo[]): boolean =>
+  !hasNonNativeBalance(systemId, utxos) &&
+  getNativeBalance(systemId, utxos) <= getSweepClaimFee(false, false);
 
 export const getIdentityFeeUtxos = (
   systemId: string,
