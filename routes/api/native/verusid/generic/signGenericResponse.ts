@@ -8,13 +8,21 @@ export default (api: any) => {
       throw new Error('Unsupported response signature version');
     }
 
+    const identity = response.signature.identityID.toIAddress();
+    const dataHash = response.getRawDataSha256().toString('hex');
     const signdataResult = await api.native.sign_data(coin, {
-      address: response.signature.identityID.toIAddress(),
-      datahash: response.getRawDataSha256().toString('hex'),
+      address: identity,
+      datahash: dataHash,
     });
 
     if (!signdataResult || !signdataResult.signature) {
       throw new Error('No signature returned from signdata.');
+    }
+
+    if (!(await api.native.verify_hash(coin, identity, dataHash, signdataResult.signature))) {
+      throw new Error(
+        'Response failed verification, ensure the identity you selected is still under your control.'
+      );
     }
 
     response.signature.signatureAsVch = Buffer.from(signdataResult.signature, 'base64');

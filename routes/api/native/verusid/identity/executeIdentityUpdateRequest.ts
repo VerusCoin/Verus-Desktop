@@ -10,9 +10,8 @@ import {MIN_IDENTITY_UPDATE_EXPIRY_DELTA} from 'verusid-ts-client';
 import {encryptCredentialsInContentMultiMap} from '../../../utils/credentials/encryptCredentials';
 import {ZGetEncryptionAddressArgs, ZGetEncryptionAddressResult} from '../../zgetencryptionaddress';
 
-// identityUpdatePolicy.js uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const {assertSingleSignatureIdentity} = require('../../identityUpdatePolicy');
+const {assertValidSignatureRule} = require('../../identityUpdatePolicy');
 // dev_options.ts uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {ROOT_SYSTEM_ID} = require('../../../utils/constants/dev_options');
@@ -85,8 +84,11 @@ module.exports = (api: any) => {
       throw new Error('Encrypted credentials in signDataMap are not supported.');
     }
 
-    // Same rule as update_id: Desktop only changes single-signature identities.
-    assertSingleSignatureIdentity(identity.identity);
+    if (identity.canspendfor !== true) {
+      throw new Error(
+        'The available wallet keys cannot satisfy this identity required signatures. Use a wallet with all required signing keys.'
+      );
+    }
 
     const contentmultimap = detail.identity.contentMultiMap;
 
@@ -121,7 +123,7 @@ module.exports = (api: any) => {
     const changedFields = Object.fromEntries(
       Object.entries(jsonidentity).filter(([, value]) => value !== undefined)
     );
-    assertSingleSignatureIdentity({...identity.identity, ...changedFields});
+    assertValidSignatureRule({...identity.identity, ...changedFields});
 
     const txid = await api.native.update_identity(coin, jsonidentity);
 
