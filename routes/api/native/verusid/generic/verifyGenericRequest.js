@@ -54,6 +54,13 @@ module.exports = api => {
       if (verificationClaim != null && verification.verified === true) {
         verificationClaim.confirm();
       }
+      if (
+        verification.verified === true &&
+        api.loginConsentUi != null &&
+        typeof api.loginConsentUi.confirmGenericRequestSignature === 'function'
+      ) {
+        api.loginConsentUi.confirmGenericRequestSignature(chainTicker, genericRequest);
+      }
       res.send(
         JSON.stringify({
           msg: 'success',

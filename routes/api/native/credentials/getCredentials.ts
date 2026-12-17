@@ -235,6 +235,10 @@ export default (api: any) => {
           credentialKeys
         );
 
+        if (callerId === 'VERUS_LOGIN_CONSENT_UI') {
+          api.loginConsentUi.recordCredentials(scope, address, result);
+        }
+
         res.send(
           JSON.stringify({
             msg: 'success',
