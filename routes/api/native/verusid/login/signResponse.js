@@ -3,6 +3,7 @@ const {
   LoginConsentResponse,
   LOGIN_CONSENT_RESPONSE_SIG_VDXF_KEY,
 } = require("verus-typescript-primitives");
+const { assertConsentCaller } = require("../../../utils/genericRequest");
 
 module.exports = (api) => {
   api.native.verusid.login.sign_response = async (coin, response) => {
@@ -38,15 +39,14 @@ module.exports = (api) => {
     let pendingClaim = null;
 
     try {
-      if (req.api_header && req.api_header.app_id === "VERUS_LOGIN_CONSENT_UI") {
-        if (
-          api.loginConsentUi == null ||
-          typeof api.loginConsentUi.beginPendingResponse !== "function"
-        ) {
-          throw new Error("Login-consent session validation is unavailable");
-        }
-        pendingClaim = api.loginConsentUi.beginPendingResponse(response);
+      assertConsentCaller(req);
+      if (
+        api.loginConsentUi == null ||
+        typeof api.loginConsentUi.beginPendingResponse !== "function"
+      ) {
+        throw new Error("Login-consent session validation is unavailable");
       }
+      pendingClaim = api.loginConsentUi.beginPendingResponse(response);
       const signedResponse = await api.native.verusid.login.sign_response(chainTicker, response);
       if (pendingClaim != null) pendingClaim.consume();
       res.send(

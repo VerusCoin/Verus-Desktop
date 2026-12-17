@@ -13,6 +13,7 @@ import {
   getCurrencyValueSats,
   getRootRpc,
   IdentityResult,
+  isConfirmedDaemonError,
   isRAddress,
   OperationFailedError,
   SATS,
@@ -52,6 +53,7 @@ export interface VerusPayInvoiceSource {
   source: string;
   name: string;
   balance: string;
+  nativeBalance: string;
 }
 
 // amount, destination, address and source are null until the payer picks them.
@@ -254,10 +256,38 @@ const getVerusPayInvoiceSources = async (
     const canPay =
       currencyId === ROOT_SYSTEM_ID ? balanceSats > amountSats : balanceSats >= amountSats;
 
-    if (canPay) sources.push({...candidate, balance: satsToCoins(balanceSats)});
+    if (canPay) {
+      sources.push({
+        ...candidate,
+        balance: satsToCoins(balanceSats),
+        nativeBalance: satsToCoins(getCurrencyValueSats(balances?.[ROOT_SYSTEM_ID] ?? 0)),
+      });
+    }
   }
 
   return sources;
+};
+
+export const assertSourceCoversFee = (
+  source: VerusPayInvoiceSource,
+  currencyId: string,
+  amountSats: bigint,
+  feeSats: bigint
+): void => {
+  const nativeSats = getCurrencyValueSats(source.nativeBalance);
+  const paysInNative = currencyId === ROOT_SYSTEM_ID;
+  const neededSats = paysInNative ? amountSats + feeSats : feeSats;
+
+  if (nativeSats >= neededSats) return;
+
+  const held = `${source.name} holds ${satsToCoins(nativeSats)} ${ROOT_SYSTEM_NAME}`;
+  const fee = `the ${satsToCoins(feeSats)} ${ROOT_SYSTEM_NAME} network fee`;
+
+  throw new Error(
+    paysInNative
+      ? `${held}, less than the ${satsToCoins(amountSats)} ${ROOT_SYSTEM_NAME} to pay plus ${fee}.`
+      : `${held}, less than ${fee}.`
+  );
 };
 
 /* getVerusPayInvoiceOutput is the sendcurrency output for a payment, like Mobile's send form. */
@@ -331,14 +361,14 @@ export const preflightVerusPayInvoice = async (
   };
 
   // A dry run checks the output the way the daemon will send it.
-  if (payment.amount != null && payment.address != null && payment.source != null) {
-    const template = await dryRunSendCurrency(api, payment.source, [
+  if (amountSats != null && payment.address != null && source != null) {
+    const template = await dryRunSendCurrency(api, source.source, [
       getVerusPayInvoiceOutput(payment),
     ]);
+    const feeSats = sendCurrencyFeeSats(template as {feeamount?: number});
 
-    payment.networkFee = (
-      await summarizeNetworkFees(api, ROOT_SYSTEM_NAME, sendCurrencyFeeSats(template as {feeamount?: number}))
-    ).label;
+    payment.networkFee = (await summarizeNetworkFees(api, ROOT_SYSTEM_NAME, feeSats)).label;
+    assertSourceCoversFee(source, payment.currencyId, amountSats, feeSats.get(ROOT_SYSTEM_ID) ?? 0n);
   }
 
   return {
@@ -365,7 +395,7 @@ export default (api: any) => {
     request: GenericRequest,
     detailIndex: number,
     approved: VerusPayInvoicePayment
-  ): Promise<{opid: string; txid: string | null}> => {
+  ): Promise<{opid: string | null; txid: string | null}> => {
     const {payment} = await preflightVerusPayInvoice(
       api,
       chainTicker,
@@ -377,7 +407,7 @@ export default (api: any) => {
     const paymentIncomplete =
       payment.amount == null || payment.address == null || payment.source == null;
     const paymentChanged = PAYMENT_FIELDS.some(
-      field => (payment[field] ?? null) !== (approved[field] ?? null)
+      field => field !== 'networkFee' && (payment[field] ?? null) !== (approved[field] ?? null)
     );
 
     if (paymentIncomplete) throw new Error('Pick the amount, destination and source to pay.');
@@ -386,9 +416,20 @@ export default (api: any) => {
       throw new Error('The payment shown for approval does not match the invoice.');
     }
 
-    const opid = await api.native.sendcurrency(ROOT_SYSTEM_NAME, payment.source, [
-      getVerusPayInvoiceOutput(payment),
-    ]);
+    if ((payment.networkFee ?? null) !== (approved.networkFee ?? null)) {
+      throw new Error('The network fee changed. Review the payment again.');
+    }
+
+    let opid: string;
+
+    try {
+      opid = await api.native.sendcurrency(ROOT_SYSTEM_NAME, payment.source, [
+        getVerusPayInvoiceOutput(payment),
+      ]);
+    } catch (e) {
+      if (isConfirmedDaemonError(e)) throw e;
+      return {opid: null, txid: null};
+    }
 
     try {
       return {opid, txid: await waitForOperationTxid(api, opid)};

@@ -70,6 +70,11 @@ export const dryRunSendCurrency = (
 ): Promise<unknown> =>
   api.native.callDaemon(ROOT_SYSTEM_NAME, 'sendcurrency', [source, outputs, 0, 0, true]);
 
+export const isConfirmedDaemonError = (error: unknown): boolean =>
+  error != null &&
+  typeof error === 'object' &&
+  (error as {confirmedDaemonResponse?: unknown}).confirmedDaemonResponse === true;
+
 // The daemon reported the operation failed or was cancelled, so nothing was sent.
 export class OperationFailedError extends Error {}
 

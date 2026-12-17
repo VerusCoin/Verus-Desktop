@@ -815,6 +815,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     let finished = false;
 
     return Object.freeze({
+      scope: entry.credentialScope ?? null,
       consume(answer?: unknown) {
         if (finished) return;
         finished = true;
@@ -1229,6 +1230,9 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     true
   );
 
+  const fromRequestWindow = (message?: string): Error =>
+    Object.assign(new Error(message), {fromRequestWindow: true});
+
   api.loginConsentUi.deeplink = async (
     deeplink: Deeplink,
     originInfo: OriginInfo
@@ -1250,12 +1254,12 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
             try {
               // Closing the window completes the request without any data.
               if (data == null) {
-                reject(new Error('The request window was closed.'));
+                reject(fromRequestWindow('The request window was closed.'));
                 return;
               }
 
               if ('error' in data) {
-                reject(new Error(data.error));
+                reject(fromRequestWindow(data.error));
                 return;
               }
 

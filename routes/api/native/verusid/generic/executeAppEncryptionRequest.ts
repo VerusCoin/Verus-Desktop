@@ -117,6 +117,9 @@ export default (api: any) => {
           detailJSON,
           fromID
         );
+        if (pendingDetail != null && pendingDetail.scope !== toID) {
+          throw new Error('App keys are only derived for the app this request is from.');
+        }
         const detail = AppEncryptionRequestDetails.fromJson(detailJSON);
 
         // Like Verus Mobile, the keys only ever leave encrypted to the request's own address.

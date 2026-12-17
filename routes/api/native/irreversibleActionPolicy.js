@@ -148,7 +148,7 @@ const IRREVERSIBLE_ROUTE_SPECS = Object.freeze({
   ], {
     signingOnly: true,
     detailFormat: "login-consent-response",
-    allowedCallerIds: [MAIN_APPLICATION_ID, LOGIN_CONSENT_APPLICATION_ID],
+    allowedCallerIds: [LOGIN_CONSENT_APPLICATION_ID],
     alwaysRestrictCaller: true,
   }),
   "/native/verusid/generic/sign_generic_response": spec("Sign a VerusID generic response", [
@@ -165,7 +165,7 @@ const IRREVERSIBLE_ROUTE_SPECS = Object.freeze({
     {
       signingOnly: true,
       detailFormat: "provisioning-request",
-      allowedCallerIds: [MAIN_APPLICATION_ID, LOGIN_CONSENT_APPLICATION_ID],
+      allowedCallerIds: [LOGIN_CONSENT_APPLICATION_ID],
       alwaysRestrictCaller: true,
     }
   ),

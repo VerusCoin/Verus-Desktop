@@ -43,19 +43,20 @@ module.exports = (api) => {
     let signingClaim = null;
 
     try {
-      if (loginConsentCaller) {
-        if (
-          api.loginConsentUi == null ||
-          typeof api.loginConsentUi.beginProvisioningSigning !== "function"
-        ) {
-          throw new Error("Login Consent provisioning authorization is unavailable");
-        }
-        signingClaim = api.loginConsentUi.beginProvisioningSigning(
-          capability,
-          request,
-          raddress
-        );
+      if (!loginConsentCaller) {
+        throw new Error("Only the login consent window can use this route.");
       }
+      if (
+        api.loginConsentUi == null ||
+        typeof api.loginConsentUi.beginProvisioningSigning !== "function"
+      ) {
+        throw new Error("Login Consent provisioning authorization is unavailable");
+      }
+      signingClaim = api.loginConsentUi.beginProvisioningSigning(
+        capability,
+        request,
+        raddress
+      );
 
       const signedRequest =
         await api.native.verusid.provision.sign_id_provisioning_request(
