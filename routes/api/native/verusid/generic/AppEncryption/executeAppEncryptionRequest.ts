@@ -1,10 +1,12 @@
 import {
   AppEncryptionRequestDetails,
   AppEncryptionResponseDetails,
+  GenericRequest,
 } from 'verus-typescript-primitives';
 
-import {assertConsentCallerOnRootSystem} from '../../../utils/genericRequest';
-import {ZGetEncryptionAddressResult} from '../../zgetencryptionaddress';
+import {appAuthorizationChecks} from '../../../../utils/appAuthorization';
+import {consentRoute, withClaim} from '../../../../utils/consentRoute';
+import {ZGetEncryptionAddressResult} from '../../../zgetencryptionaddress';
 
 // The daemon's encryption index limit (ZIP32_HARDENED_KEY_LIMIT - 1), the same check as Verus Mobile.
 const MAX_ENCRYPTION_INDEX = 2147483647;
@@ -101,78 +103,49 @@ export default (api: any) => {
     };
   };
 
-  api.setPost(
+  consentRoute(
+    api,
     '/native/verusid/generic/execute_app_encryption_request',
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async (req: any, res: any) => {
-      const {chainTicker, detailJSON, fromID, toID} = req.body;
-      let pendingDetail = null;
+    {subject: 'app keys request', encrypted: true},
+    ({chainTicker, detailJSON, fromID, toID}, req) =>
+      withClaim(
+        () => api.loginConsentUi.beginCallerDetail(req, 'app-encryption', detailJSON, fromID, toID),
+        async (claim: {request: GenericRequest}) => {
+          const detail = AppEncryptionRequestDetails.fromJson(detailJSON);
+          await appAuthorizationChecks(api).assertAppKeysUser(chainTicker, claim.request, fromID);
 
-      try {
-        assertConsentCallerOnRootSystem(req, chainTicker, 'app keys request');
-        // The consent window may only get keys its focused request asks for, once.
-        pendingDetail = api.loginConsentUi.beginCallerDetail(
-          req,
-          'app-encryption',
-          detailJSON,
-          fromID,
-          toID
-        );
-        const detail = AppEncryptionRequestDetails.fromJson(detailJSON);
+          if (!detail.hasEncryptResponseToAddress()) {
+            throw new Error('App encryption requests must specify encryptResponseToAddress.');
+          }
 
-        // Like Verus Mobile, the keys only ever leave encrypted to the request's own address.
-        if (!detail.hasEncryptResponseToAddress()) {
-          throw new Error('App encryption requests must specify encryptResponseToAddress.');
+          const keys = await api.native.verusid.generic.execute_app_encryption_request(
+            chainTicker,
+            detail,
+            fromID,
+            toID
+          );
+
+          const responseDetail = AppEncryptionResponseDetails.fromJson({
+            version: 1,
+            incomingviewingkey: keys.incomingViewingKey,
+            extendedviewingkey: keys.extendedViewingKey,
+            address: keys.address,
+            extendedspendingkey: keys.extendedSpendingKey,
+          });
+
+          if (detail.requestID) {
+            responseDetail.requestID = detail.requestID;
+            responseDetail.toggleContainsRequestID();
+          }
+
+          return api.native.verusid.generic.encrypt_app_encryption_response(
+            chainTicker,
+            responseDetail,
+            fromID,
+            detail.encryptResponseToAddress.toAddressString()
+          );
         }
-
-        const keys = await api.native.verusid.generic.execute_app_encryption_request(
-          chainTicker,
-          detail,
-          fromID,
-          toID
-        );
-
-        const responseDetail = AppEncryptionResponseDetails.fromJson({
-          version: 1,
-          incomingviewingkey: keys.incomingViewingKey,
-          extendedviewingkey: keys.extendedViewingKey,
-          address: keys.address,
-          extendedspendingkey: keys.extendedSpendingKey,
-        });
-
-        // fromJson can't take the CompactIAddressObject, so the request ID is set after.
-        if (detail.requestID) {
-          responseDetail.requestID = detail.requestID;
-          responseDetail.toggleContainsRequestID();
-        }
-
-        const result = await api.native.verusid.generic.encrypt_app_encryption_response(
-          chainTicker,
-          responseDetail,
-          fromID,
-          detail.encryptResponseToAddress.toAddressString()
-        );
-
-        pendingDetail?.consume(result);
-        res.send(
-          JSON.stringify({
-            msg: 'success',
-            result: result,
-          })
-        );
-      } catch (e) {
-        pendingDetail?.release();
-        const message = e instanceof Error ? e.message : String(e);
-        res.send(
-          JSON.stringify({
-            msg: 'error',
-            result: message,
-          })
-        );
-      }
-    },
-    // The result is already encrypted to the app; transport encryption stays like the gift card routes.
-    true
+      )
   );
 
   return api;

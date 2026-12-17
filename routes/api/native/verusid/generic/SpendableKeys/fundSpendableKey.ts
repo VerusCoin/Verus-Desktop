@@ -1,7 +1,8 @@
 import {GenericRequest, SpendableKeyDetailsOrdinalVDXFObject} from 'verus-typescript-primitives';
 import {VerusdRpcInterface} from 'verusd-rpc-ts-client';
 
-import {assertRootSystem} from '../../../utils/genericRequest';
+import {route, withPartialResults} from '../../../../utils/consentRoute';
+import {assertRootSystem} from '../../../../utils/genericRequest';
 
 import {
   dryRunSendCurrency,
@@ -12,7 +13,7 @@ import {
   unwrapRpc,
   OperationFailedError,
   waitForOperationTxid,
-} from './daemonHelpers';
+} from '../daemonHelpers';
 import {
   AddressUtxo,
   assertGiftIdentitySupported,
@@ -27,7 +28,7 @@ import {
 
 // dev_options.ts uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const {ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('../../../utils/constants/dev_options');
+const {ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('../../../../utils/constants/dev_options');
 
 // Ported from Verus Mobile's src/utils/giftCard/giftCard.js (funding part), keeping its function
 // names. The wallet's transactions are built, signed and sent by Desktop's daemon.
@@ -311,62 +312,19 @@ export default (api: any) => {
     return {results: await broadcastGiftCardFunding(api, plan, funding.address)};
   };
 
-  api.setPost(
+  route(
+    api,
     '/native/verusid/giftcard/fund_spendable_key_preflight',
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async (req: any, res: any) => {
-      const {chainTicker, ...funding} = req.body;
-
-      try {
-        res.send(
-          JSON.stringify({
-            msg: 'success',
-            result: await api.native.verusid.giftcard.fund_spendable_key_preflight(
-              chainTicker,
-              funding
-            ),
-          })
-        );
-      } catch (e) {
-        const message = e instanceof Error ? e.message : String(e);
-        res.send(
-          JSON.stringify({
-            msg: 'error',
-            result: message,
-          })
-        );
-      }
-    },
+    ({chainTicker, ...funding}) =>
+      api.native.verusid.giftcard.fund_spendable_key_preflight(chainTicker, funding),
     true
   );
 
-  api.setPost(
+  route(
+    api,
     '/native/verusid/giftcard/fund_spendable_key',
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async (req: any, res: any) => {
-      const {chainTicker, ...funding} = req.body;
-
-      try {
-        res.send(
-          JSON.stringify({
-            msg: 'success',
-            result: await api.native.verusid.giftcard.fund_spendable_key(chainTicker, funding),
-          })
-        );
-      } catch (e) {
-        const message = e instanceof Error ? e.message : String(e);
-        const results: FundingResult[] = (e as {results?: FundingResult[]})?.results ?? [];
-
-        // Transactions sent before the error went through, so they are reported with it.
-        res.send(
-          JSON.stringify(
-            results.length > 0
-              ? {msg: 'success', result: {results, partialError: message}}
-              : {msg: 'error', result: message}
-          )
-        );
-      }
-    },
+    ({chainTicker, ...funding}) =>
+      withPartialResults(() => api.native.verusid.giftcard.fund_spendable_key(chainTicker, funding)),
     true
   );
 

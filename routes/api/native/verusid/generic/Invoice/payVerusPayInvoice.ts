@@ -6,12 +6,9 @@ import {
 } from 'verus-typescript-primitives';
 import {VerusdRpcInterface} from 'verusd-rpc-ts-client';
 
-import {
-  assertConsentCallerOnRootSystem,
-  assertIndex,
-  assertRootSystem,
-  parseGenericRequestHex,
-} from '../../../utils/genericRequest';
+import {appAuthorizationChecks} from '../../../../utils/appAuthorization';
+import {consentRoute, withClaim} from '../../../../utils/consentRoute';
+import {assertIndex, assertRootSystem, parseGenericRequestHex} from '../../../../utils/genericRequest';
 
 import {
   dryRunSendCurrency,
@@ -25,12 +22,12 @@ import {
   satsToCoins,
   unwrapRpc,
   waitForOperationTxid,
-} from './daemonHelpers';
-import {sendCurrencyFeeSats, summarizeNetworkFees} from './networkFees';
+} from '../daemonHelpers';
+import {sendCurrencyFeeSats, summarizeNetworkFees} from '../networkFees';
 
 // dev_options.ts uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const {IS_TESTNET, ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('../../../utils/constants/dev_options');
+const {IS_TESTNET, ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('../../../../utils/constants/dev_options');
 
 // The checks are ported from Verus Mobile's src/utils/deeplink/validator/
 // verusPayInvoiceDetailsValidator.js. Like Mobile's direct fund source, the invoice is paid in its
@@ -446,74 +443,48 @@ export default (api: any) => {
     }
   };
 
-  api.setPost(
+  consentRoute(
+    api,
     '/native/verusid/generic/pay_veruspay_invoice_preflight',
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async (req: any, res: any) => {
-      const {chainTicker, request, detailIndex, amount, destination, source} = req.body;
-
-      try {
-        assertConsentCallerOnRootSystem(req, chainTicker, 'invoice');
-        res.send(
-          JSON.stringify({
-            msg: 'success',
-            result: await api.native.verusid.generic.pay_veruspay_invoice_preflight(
-              chainTicker,
-              parseGenericRequestHex(request),
-              detailIndex,
-              {amount, destination, source}
-            ),
-          })
-        );
-      } catch (e) {
-        res.send(
-          JSON.stringify({
-            msg: 'error',
-            result: e instanceof Error ? e.message : String(e),
-          })
-        );
-      }
-    },
-    true
+    {subject: 'invoice', encrypted: true},
+    ({chainTicker, request, detailIndex, amount, destination, source}) =>
+      api.native.verusid.generic.pay_veruspay_invoice_preflight(
+        chainTicker,
+        parseGenericRequestHex(request),
+        detailIndex,
+        {amount, destination, source}
+      )
   );
 
-  api.setPost(
+  consentRoute(
+    api,
     '/native/verusid/generic/pay_veruspay_invoice',
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async (req: any, res: any) => {
-      const {chainTicker, request, detailIndex, ...approved} = req.body;
-      let pendingDetail = null;
+    {subject: 'invoice', encrypted: true},
+    ({chainTicker, request, detailIndex, identity, ...approved}, req) => {
+      const genericRequest = parseGenericRequestHex(request);
+      const answerer =
+        genericRequest.hasAppOrDelegatorID() && typeof identity === 'string' ? identity : undefined;
 
-      try {
-        assertConsentCallerOnRootSystem(req, chainTicker, 'invoice');
-        const genericRequest = parseGenericRequestHex(request);
-        // The consent window may only pay an invoice of its focused request, once.
-        pendingDetail = api.loginConsentUi.beginCallerDetail(
-          req,
-          'invoice',
-          getVerusPayInvoiceDetails(genericRequest, detailIndex)
-        );
-        const result = await api.native.verusid.generic.pay_veruspay_invoice(
-          chainTicker,
-          genericRequest,
-          detailIndex,
-          approved
-        );
-
-        pendingDetail?.consume();
-        res.send(JSON.stringify({msg: 'success', result}));
-      } catch (e) {
-        // Only errors from before anything was sent reach here, so the payer may try again.
-        pendingDetail?.release();
-        res.send(
-          JSON.stringify({
-            msg: 'error',
-            result: e instanceof Error ? e.message : String(e),
-          })
-        );
-      }
-    },
-    true
+      return withClaim(
+        () =>
+          api.loginConsentUi.beginCallerDetail(
+            req,
+            'invoice',
+            getVerusPayInvoiceDetails(genericRequest, detailIndex),
+            answerer
+          ),
+        async (claim: {request: GenericRequest}) => {
+          await appAuthorizationChecks(api).assertMayAnswer(chainTicker, claim.request, answerer);
+          return api.native.verusid.generic.pay_veruspay_invoice(
+            chainTicker,
+            genericRequest,
+            detailIndex,
+            approved
+          );
+        },
+        () => undefined
+      );
+    }
   );
 
   return api;

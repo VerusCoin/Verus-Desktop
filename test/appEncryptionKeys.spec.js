@@ -86,14 +86,37 @@ describe("app encryption keys", function () {
     });
   });
 
-  it("refuses a secondaryDerivationID until Desktop supports it", async function () {
+  it("derives a second time from the app's key for a secondaryDerivationID", async function () {
     const { api, calls } = createApi();
 
-    await assert.rejects(
-      derive(api, appKeysRequest({ secondaryDerivationID: DERIVATION_ID, secondary: 7 })),
-      /secondaryDerivationID are not supported yet/
+    const keys = await derive(
+      api,
+      appKeysRequest({ derivationNumber: 3, secondaryDerivationID: DERIVATION_ID, secondary: 7 })
     );
-    assert.strictEqual(calls.length, 0);
+
+    assert.deepStrictEqual(calls, [
+      {
+        address: USER_ZADDRESS,
+        fromid: USER_ID,
+        toid: APP_ID,
+        encryptionindex: 3,
+        returnsecret: true,
+      },
+      {
+        rootkey: "secret-extended-key-3",
+        fromid: USER_ID,
+        toid: DERIVATION_ID,
+        encryptionindex: 7,
+        returnsecret: false,
+      },
+    ]);
+    // Only the second result is returned, and no spending key unless the request asks for one.
+    assert.deepStrictEqual(keys, {
+      address: "zs1-app-address-7",
+      extendedViewingKey: "zxviews-app-7",
+      incomingViewingKey: "7".repeat(64),
+      extendedSpendingKey: undefined,
+    });
   });
 
   it("returns the spending key only when the request asks for it", async function () {

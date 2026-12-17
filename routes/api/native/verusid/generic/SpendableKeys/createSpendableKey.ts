@@ -5,13 +5,14 @@ import {
   SpendableKeyDetailsOrdinalVDXFObject,
 } from 'verus-typescript-primitives';
 
-import {assertRootSystem} from '../../../utils/genericRequest';
+import {route} from '../../../../utils/consentRoute';
+import {assertRootSystem} from '../../../../utils/genericRequest';
 
 import {ENTROPY_LEN, randomBytesAsync, saltedEncrypt} from './spendableKeyHelpers';
 
 // dev_options.ts uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const {IS_TESTNET} = require('../../../utils/constants/dev_options');
+const {IS_TESTNET} = require('../../../../utils/constants/dev_options');
 
 // Mobile's SEED_DETAILS_ENCRYPTION_ITERS_LOW, used for the gift cards it creates.
 const GIFT_CARD_KDF_ITERS = 100000;
@@ -66,30 +67,13 @@ export default (api: any) => {
     };
   };
 
-  api.setPost(
+  route(
+    api,
     '/native/verusid/giftcard/create_spendable_key',
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async (req: any, res: any) => {
-      const {chainTicker, password} = req.body;
+    ({chainTicker, password}) => {
+      assertRootSystem(chainTicker, 'spendable key');
 
-      try {
-        assertRootSystem(chainTicker, 'spendable key');
-
-        res.send(
-          JSON.stringify({
-            msg: 'success',
-            result: await api.native.verusid.giftcard.create_spendable_key(password),
-          })
-        );
-      } catch (e) {
-        const message = e instanceof Error ? e.message : String(e);
-        res.send(
-          JSON.stringify({
-            msg: 'error',
-            result: message,
-          })
-        );
-      }
+      return api.native.verusid.giftcard.create_spendable_key(password);
     },
     true
   );

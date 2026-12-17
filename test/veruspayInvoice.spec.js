@@ -12,7 +12,11 @@ const {
   VerusPayInvoiceDetails,
   VerusPayInvoiceDetailsOrdinalVDXFObject,
 } = require("verus-typescript-primitives");
-const { ROOT_SYSTEM_ID } = require("../routes/api/utils/constants/dev_options");
+const {
+  IS_TESTNET,
+  ROOT_SYSTEM_ID,
+  ROOT_SYSTEM_NAME,
+} = require("../routes/api/utils/constants/dev_options");
 
 const CONSENT = { app_id: "VERUS_LOGIN_CONSENT_UI", builtin: true };
 const PAY_ROUTE = "/native/verusid/generic/pay_veruspay_invoice";
@@ -30,11 +34,13 @@ const invoiceRequest = (currencyId) => {
       destinationBytes: fromBase58Check(PAYEE).hash,
     }),
   });
-  details.setFlags({ isTestnet: true });
+  details.setFlags({ isTestnet: IS_TESTNET });
 
   return new GenericRequest({
     details: [new VerusPayInvoiceDetailsOrdinalVDXFObject({ data: details })],
-    flags: GenericRequest.BASE_FLAGS.or(GenericRequest.FLAG_IS_TESTNET),
+    flags: IS_TESTNET
+      ? GenericRequest.BASE_FLAGS.or(GenericRequest.FLAG_IS_TESTNET)
+      : GenericRequest.BASE_FLAGS,
   });
 };
 
@@ -78,6 +84,7 @@ const openInvoice = async ({ currencyId = ROOT_SYSTEM_ID, balance = 1, identitie
           }));
         }
         if (method === "getcurrencybalance") return { [currencyId]: balance };
+        if (method === "sendcurrency") return { feeamount: daemon.fee };
         if (method === "z_getoperationstatus") return daemon.operation();
         return {};
       },
@@ -105,7 +112,7 @@ const openInvoice = async ({ currencyId = ROOT_SYSTEM_ID, balance = 1, identitie
   const post = async (route, body) => {
     let sent;
     await handlers.get(route)(
-      { api_header: CONSENT, body: { chainTicker: "VRSCTEST", request, detailIndex: 0, ...body } },
+      { api_header: CONSENT, body: { chainTicker: ROOT_SYSTEM_NAME, request, detailIndex: 0, ...body } },
       { send: (value) => (sent = JSON.parse(value)) }
     );
     return sent;
@@ -166,5 +173,24 @@ describe("VerusPay invoice payments", function () {
     const native = await openInvoice({ balance: 0.01 });
     assert.deepEqual((await native.post(PREFLIGHT_ROUTE, {})).result.sources, []);
     assert.match((await native.post(PREFLIGHT_ROUTE, { source: "R*" })).result, /doesn't have enough/);
+  });
+
+  it("shows the network fee of the daemon's dry run once the payment is complete", async function () {
+    const { daemon, preflight, post } = await openInvoice();
+
+    daemon.fee = 0.0002;
+    assert.equal((await preflight()).payment.networkFee, `0.0002 ${ROOT_SYSTEM_NAME}`);
+    assert.equal((await post(PREFLIGHT_ROUTE, {})).result.payment.networkFee, null);
+  });
+
+  it("refuses to pay when the network fee changed after approval", async function () {
+    const { calls, daemon, preflight, post } = await openInvoice();
+
+    daemon.fee = 0.0002;
+    const { payment } = await preflight();
+    daemon.fee = 0.0003;
+
+    assert.match((await post(PAY_ROUTE, payment)).result, /The network fee changed/);
+    assert.equal(calls.filter((call) => call === "send").length, 0);
   });
 });

@@ -7,8 +7,8 @@ import {
   IdentityDefinition,
 } from 'verus-typescript-primitives';
 
-import {assertConsentCallerOnRootSystem} from '../../utils/genericRequest';
-import {ZGetEncryptionAddressResult} from '../zgetencryptionaddress';
+import {consentRoute} from '../../../../utils/consentRoute';
+import {ZGetEncryptionAddressResult} from '../../../zgetencryptionaddress';
 
 interface VdxfIdResult {
   vdxfid: string;
@@ -204,52 +204,25 @@ export default (api: any) => {
     );
   };
 
-  api.setPost(
+  consentRoute(
+    api,
     '/native/get_credentials_by_scope',
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async (req: any, res: any) => {
-      const {coin, address, scope} = req.body;
-
-      try {
-        // Decrypted credentials only go to the consent window for the app its focused request
-        // is from.
-        assertConsentCallerOnRootSystem(req, coin, 'saved logins request');
-        if (!api.loginConsentUi.hasPendingCredentialScope(scope)) {
-          throw new Error('No focused login-consent request is pending for this scope');
-        }
-
-        const requestedKeys: string[] = api.loginConsentUi.pendingCredentialKeys(scope);
-        if (requestedKeys.length === 0) {
-          throw new Error('This request does not ask for saved logins.');
-        }
-
-        const result = await api.native.get_credentials_by_scope(
-          coin,
-          address,
-          scope,
-          requestedKeys
-        );
-
-        api.loginConsentUi.recordCredentials(scope, address, result);
-
-        res.send(
-          JSON.stringify({
-            msg: 'success',
-            result: result,
-          })
-        );
-      } catch (e: unknown) {
-        const message = e instanceof Error ? e.message : String(e);
-        res.send(
-          JSON.stringify({
-            msg: 'error',
-            result: message,
-          })
-        );
+    {subject: 'saved logins request', encrypted: true, chainOf: body => body.coin},
+    async ({coin, address, scope}) => {
+      if (!api.loginConsentUi.hasPendingCredentialScope(scope)) {
+        throw new Error('No focused login-consent request is pending for this scope');
       }
-    },
-    // Credentials are decrypted secrets, so they only travel encrypted, like the gift card routes.
-    true
+
+      const requestedKeys: string[] = api.loginConsentUi.pendingCredentialKeys(scope);
+      if (requestedKeys.length === 0) {
+        throw new Error('This request does not ask for saved logins.');
+      }
+
+      const result = await api.native.get_credentials_by_scope(coin, address, scope, requestedKeys);
+      api.loginConsentUi.recordCredentials(scope, address, result);
+
+      return result;
+    }
   );
 
   return api;

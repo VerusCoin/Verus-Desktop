@@ -666,8 +666,6 @@ describe("login consent callback security", function () {
       );
       assert.strictEqual(requests.length, 3);
 
-      // Other builtin callers retain the pre-existing signing API contract;
-      // only the Login Consent renderer is required to present a capability.
       const mainAppSign = await invoke(
         signRoute,
         {
@@ -677,7 +675,10 @@ describe("login consent callback security", function () {
         },
         "VERUS_DESKTOP_MAIN"
       );
-      assert.strictEqual(mainAppSign.msg, "success");
+      assert.deepStrictEqual(mainAppSign, {
+        msg: "error",
+        result: "Only the login consent window can use this route.",
+      });
     });
   });
 

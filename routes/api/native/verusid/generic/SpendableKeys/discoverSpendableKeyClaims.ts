@@ -1,7 +1,8 @@
 import {EVALS} from 'verus-typescript-primitives';
 import {VerusdRpcInterface} from 'verusd-rpc-ts-client';
 
-import {assertRootSystem} from '../../../utils/genericRequest';
+import {route} from '../../../../utils/consentRoute';
+import {assertRootSystem} from '../../../../utils/genericRequest';
 
 import {
   getRootRpc,
@@ -9,7 +10,7 @@ import {
   IdentityResult,
   satsToCoins,
   unwrapRpc,
-} from './daemonHelpers';
+} from '../daemonHelpers';
 import {
   addBalanceMap,
   AddressUtxo,
@@ -38,7 +39,7 @@ import {
 
 // dev_options.ts uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const {ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('../../../utils/constants/dev_options');
+const {ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('../../../../utils/constants/dev_options');
 
 // Ported from Verus Mobile's src/utils/spendableKey/spendableKey.js, keeping its function names.
 
@@ -635,36 +636,16 @@ export default (api: any) => {
     };
   };
 
-  api.setPost(
+  route(
+    api,
     '/native/verusid/generic/discover_spendable_key_claims',
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async (req: any, res: any) => {
-      const {chainTicker, address, subtractDisplayFees, expectedIdentities} = req.body;
-
-      try {
-        const result = await api.native.verusid.generic.discover_spendable_key_claims(
-          chainTicker,
-          address,
-          subtractDisplayFees,
-          Array.isArray(expectedIdentities) ? expectedIdentities : []
-        );
-
-        res.send(
-          JSON.stringify({
-            msg: 'success',
-            result,
-          })
-        );
-      } catch (e) {
-        const message = e instanceof Error ? e.message : String(e);
-        res.send(
-          JSON.stringify({
-            msg: 'error',
-            result: message,
-          })
-        );
-      }
-    }
+    ({chainTicker, address, subtractDisplayFees, expectedIdentities}) =>
+      api.native.verusid.generic.discover_spendable_key_claims(
+        chainTicker,
+        address,
+        subtractDisplayFees,
+        Array.isArray(expectedIdentities) ? expectedIdentities : []
+      )
   );
 
   return api;

@@ -1,0 +1,96 @@
+import {assertConsentCallerOnRootSystem} from './genericRequest';
+
+interface RouteRequest {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  body: any;
+  api_header?: {app_id?: string};
+}
+
+interface RouteResponse {
+  send(body: string): void;
+}
+
+interface Claim {
+  consume(answer?: unknown): void;
+  release(): void;
+}
+
+interface ConsentRouteOptions {
+  subject: string;
+  encrypted?: boolean;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  chainOf?: (body: any) => string;
+}
+
+const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+export const sendResult = async (res: RouteResponse, run: () => unknown): Promise<void> => {
+  try {
+    res.send(JSON.stringify({msg: 'success', result: await run()}));
+  } catch (e) {
+    res.send(JSON.stringify({msg: 'error', result: messageOf(e)}));
+  }
+};
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type RouteHandler = (body: any, req: RouteRequest) => unknown;
+
+export const route = (
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  api: any,
+  url: string,
+  run: RouteHandler,
+  encrypted = false
+): void =>
+  api.setPost(
+    url,
+    (req: RouteRequest, res: RouteResponse) => sendResult(res, () => run(req.body, req)),
+    encrypted
+  );
+
+export const consentRoute = (
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  api: any,
+  url: string,
+  {subject, encrypted = false, chainOf = body => body.chainTicker}: ConsentRouteOptions,
+  run: RouteHandler
+): void =>
+  route(
+    api,
+    url,
+    (body, req) => {
+      assertConsentCallerOnRootSystem(req, chainOf(body), subject);
+      return run(body, req);
+    },
+    encrypted
+  );
+
+export const withClaim = async <C extends Claim, T>(
+  begin: () => C,
+  run: (claim: C) => Promise<T>,
+  answerOf: (result: T) => unknown = result => result
+): Promise<T> => {
+  const claim = begin();
+
+  try {
+    const result = await run(claim);
+    claim.consume(answerOf(result));
+    return result;
+  } catch (e) {
+    claim.release();
+    throw e;
+  }
+};
+
+export const withPartialResults = async <T>(
+  run: () => Promise<T>
+): Promise<T | {results: unknown[]; partialError: string}> => {
+  try {
+    return await run();
+  } catch (e) {
+    const results = (e as {results?: unknown[]})?.results ?? [];
+    if (results.length === 0) throw e;
+
+    return {results, partialError: messageOf(e)};
+  }
+};

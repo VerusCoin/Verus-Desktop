@@ -1,4 +1,8 @@
 import {
+  AppAuthorizationOutcome,
+  AppAuthorizationRequestOrdinalVDXFObject,
+  AppAuthorizationResponseDetails,
+  AppAuthorizationResponseOrdinalVDXFObject,
   AppEncryptionRequestOrdinalVDXFObject,
   AuthenticationRequestOrdinalVDXFObject,
   AuthenticationResponseDetails,
@@ -21,13 +25,14 @@ import {
   UserDataRequestOrdinalVDXFObject,
   VdxfUniValue,
 } from 'verus-typescript-primitives';
+import {hasAppAuthorizationRequest} from 'verusid-ts-client';
 
-import {namedSigners} from './genericRequest';
+import {namedSigners, requestHashOf} from './genericRequest';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {ROOT_SYSTEM_ID} = require('./constants/dev_options');
 
-export type AnswerKind = 'app-encryption' | 'identity-update' | 'data-packet';
+export type AnswerKind = 'app-authorization' | 'app-encryption' | 'identity-update' | 'data-packet';
 
 export interface DesktopAnswers {
   answerOf: (kind: AnswerKind, detailJSON: unknown) => unknown;
@@ -89,6 +94,12 @@ export const assertResponseAnswersRequest = (
   if (!sameAddress(response.requestID, request.requestID)) fail();
   if (response.isTestnet() !== request.isTestnet()) fail();
   if (!sameAddress(response.appOrDelegatorID, request.appOrDelegatorID)) fail();
+  if (
+    response.hasDelegatorSystemID() !== request.hasDelegatorSystemID() ||
+    response.delegatorSystemID !== request.delegatorSystemID
+  ) {
+    fail();
+  }
   if (response.signature?.systemID?.toIAddress() !== ROOT_SYSTEM_ID) fail();
 
   const signer = response.signature?.identityID?.toIAddress();
@@ -100,6 +111,8 @@ export const assertResponseAnswersRequest = (
   const hasAppKeys = request.details.some(
     detail => detail instanceof AppEncryptionRequestOrdinalVDXFObject
   );
+  const handshake = hasAppAuthorizationRequest(request);
+  if (handshake && !response.hasCreatedAt()) fail();
   let next = 0;
 
   const expect = (detail: OrdinalVDXFObject): void => {
@@ -109,12 +122,19 @@ export const assertResponseAnswersRequest = (
 
   for (const detail of request.details) {
     if (detail instanceof AuthenticationRequestOrdinalVDXFObject) {
-      if (hasAppKeys) continue;
+      if (hasAppKeys || handshake) continue;
       expect(
         new AuthenticationResponseOrdinalVDXFObject({
           data: new AuthenticationResponseDetails({
             requestID: request.requestID ? request.requestID : detail.data.requestID,
           }),
+        })
+      );
+    } else if (detail instanceof AppAuthorizationRequestOrdinalVDXFObject) {
+      if (answerOf('app-authorization', requestHashOf(request).toString('hex')) == null) fail();
+      expect(
+        new AppAuthorizationResponseOrdinalVDXFObject({
+          data: new AppAuthorizationResponseDetails({outcome: AppAuthorizationOutcome.SUCCESS}),
         })
       );
     } else if (detail instanceof AppEncryptionRequestOrdinalVDXFObject) {

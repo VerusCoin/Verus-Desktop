@@ -4,15 +4,12 @@ import {I_ADDR_VERSION, R_ADDR_VERSION} from 'verus-typescript-primitives/dist/c
 import {VerusdRpcInterface} from 'verusd-rpc-ts-client';
 import {primitives, VerusIdInterface} from 'verusid-ts-client';
 
-import {
-  assertConsentCallerOnRootSystem,
-  assertIndex,
-  parseGenericRequestHex,
-} from '../../../utils/genericRequest';
+import {consentRoute, withPartialResults} from '../../../../utils/consentRoute';
+import {assertIndex, parseGenericRequestHex} from '../../../../utils/genericRequest';
 
-import {getRootRpc, IdentityResult, isRAddress, satsToCoins, unwrapRpc} from './daemonHelpers';
+import {getRootRpc, IdentityResult, isRAddress, satsToCoins, unwrapRpc} from '../daemonHelpers';
 import {CurrencyClaim, discoverSpendableKeyClaims} from './discoverSpendableKeyClaims';
-import {addFeeSats, summarizeNetworkFees} from './networkFees';
+import {addFeeSats, summarizeNetworkFees} from '../networkFees';
 import {
   AddressUtxo,
   assertGiftIdentitySupported,
@@ -37,7 +34,7 @@ import {
 
 // dev_options.ts uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const {ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('../../../utils/constants/dev_options');
+const {ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('../../../../utils/constants/dev_options');
 
 // Ported from Verus Mobile's src/utils/spendableKey/spendableKey.js (claim part) and
 // src/utils/api/channels/verusid/requests/updateIdentity.js, keeping their function names.
@@ -1043,61 +1040,36 @@ export default (api: any) => {
     return {results: await broadcastSpendableKeyClaim({rpc, verusId, transactions})};
   };
 
-  api.setPost(
+  consentRoute(
+    api,
     '/native/verusid/generic/preview_spendable_key_claim',
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async (req: any, res: any) => {
-      const {
-        chainTicker,
-        request,
+    {subject: 'spendable key', encrypted: true},
+    ({request, detailIndex, password, destinationAddress, privateAddress, expectedCurrencies}) =>
+      api.native.verusid.generic.preview_spendable_key_claim(
+        parseGenericRequestHex(request),
         detailIndex,
         password,
         destinationAddress,
         privateAddress,
-        expectedCurrencies,
-      } = req.body;
-
-      try {
-        assertConsentCallerOnRootSystem(req, chainTicker, 'spendable key');
-
-        const result = await api.native.verusid.generic.preview_spendable_key_claim(
-          parseGenericRequestHex(request),
-          detailIndex,
-          password,
-          destinationAddress,
-          privateAddress,
-          expectedCurrencies
-        );
-
-        res.send(JSON.stringify({msg: 'success', result}));
-      } catch (e) {
-        res.send(
-          JSON.stringify({msg: 'error', result: e instanceof Error ? e.message : String(e)})
-        );
-      }
-    },
-    true
+        expectedCurrencies
+      )
   );
 
-  api.setPost(
+  consentRoute(
+    api,
     '/native/verusid/generic/claim_spendable_key',
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async (req: any, res: any) => {
-      const {
-        chainTicker,
-        request,
-        detailIndex,
-        password,
-        destinationAddress,
-        privateAddress,
-        expectedCurrencies,
-        networkFee,
-      } = req.body;
-
-      try {
-        assertConsentCallerOnRootSystem(req, chainTicker, 'spendable key');
-
-        const result = await api.native.verusid.generic.claim_spendable_key(
+    {subject: 'spendable key', encrypted: true},
+    ({
+      request,
+      detailIndex,
+      password,
+      destinationAddress,
+      privateAddress,
+      expectedCurrencies,
+      networkFee,
+    }) =>
+      withPartialResults(() =>
+        api.native.verusid.generic.claim_spendable_key(
           parseGenericRequestHex(request),
           detailIndex,
           password,
@@ -1105,29 +1077,8 @@ export default (api: any) => {
           privateAddress,
           expectedCurrencies,
           networkFee
-        );
-
-        res.send(
-          JSON.stringify({
-            msg: 'success',
-            result,
-          })
-        );
-      } catch (e) {
-        const message = e instanceof Error ? e.message : String(e);
-        const results: ClaimResult[] = (e as {results?: ClaimResult[]})?.results ?? [];
-
-        // Transactions sent before the error went through, so they are reported with it.
-        res.send(
-          JSON.stringify(
-            results.length > 0
-              ? {msg: 'success', result: {results, partialError: message}}
-              : {msg: 'error', result: message}
-          )
-        );
-      }
-    },
-    true
+        )
+      )
   );
 
   return api;

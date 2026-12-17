@@ -4,10 +4,15 @@ import {
   RecipientConstraint,
   UserDataRequestOrdinalVDXFObject,
 } from 'verus-typescript-primitives';
+import {
+  hasAppAuthorizationRequest,
+  requestsStorageIdentities,
+  validateAppAuthorizationRequest,
+} from 'verusid-ts-client';
 
 // dev_options.ts uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const {IS_TESTNET, ROOT_SYSTEM_NAME} = require('./constants/dev_options');
+const {IS_TESTNET, ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('./constants/dev_options');
 
 // The deeplink handler and the consent window pass generic requests as hex, so IPC doesn't turn
 // the buffer into a larger JSON object.
@@ -37,7 +42,31 @@ export const assertSupportedRequest = (request: GenericRequest): void => {
       `This request was created for ${network}, but Verus Desktop is using ${ROOT_SYSTEM_NAME}.`
     );
   }
+
+  if (request.isSigned() && request.signature?.systemID.toIAddress() !== ROOT_SYSTEM_ID) {
+    throw new Error('Requests signed on another chain are not supported by Verus Desktop yet.');
+  }
+
+  if (request.hasDelegatorSystemID()) {
+    throw new Error('Apps on another chain are not supported by Verus Desktop yet.');
+  }
+
+  if (requestsStorageIdentities(request)) {
+    throw new Error('Storage sign-ins are not supported by Verus Desktop yet.');
+  }
+
+  if (hasAppAuthorizationRequest(request)) {
+    const {authorization} = validateAppAuthorizationRequest(request);
+    if (!authorization.flags.isZero()) {
+      throw new Error(
+        'Gifts, offered identities and shared storage are not supported by Verus Desktop yet.'
+      );
+    }
+  }
 };
+
+export const requestHashOf = (request: GenericRequest): Buffer =>
+  request.getRawDataSha256(hasAppAuthorizationRequest(request));
 
 export const namedSigners = (request: GenericRequest): string[] =>
   request.details.flatMap(detail =>
@@ -83,12 +112,31 @@ export const assertSignInConstraints = (request: GenericRequest, identity: SignI
   }
 };
 
-export const hasSignInConstraints = (request: GenericRequest): boolean =>
-  request.details.some(
-    detail =>
+export const assertWalletCanSign = (identity: {canspendfor?: boolean} | null | undefined): void => {
+  if (identity?.canspendfor !== true) {
+    throw new Error(
+      'The available wallet keys cannot satisfy this identity required signatures. Use a wallet with all required signing keys.'
+    );
+  }
+};
+
+export const assertSignInNotExpired = (
+  request: GenericRequest,
+  nowSeconds: number = Math.floor(Date.now() / 1000)
+): void => {
+  if (hasAppAuthorizationRequest(request)) return;
+
+  for (const detail of request.details) {
+    if (
       detail instanceof AuthenticationRequestOrdinalVDXFObject &&
-      (detail.data.recipientConstraints ?? []).length > 0
-  );
+      detail.data.hasExpiryTime() &&
+      detail.data.expiryTime.bitLength() <= 53 &&
+      detail.data.expiryTime.toNumber() <= nowSeconds
+    ) {
+      throw new Error('Authentication request has expired.');
+    }
+  }
+};
 
 export const assertNamedSigner = (request: GenericRequest | undefined, identity: string): void => {
   const named = (request == null ? [] : namedSigners(request)).find(signer => signer !== identity);

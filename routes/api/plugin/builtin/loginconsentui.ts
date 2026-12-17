@@ -4,6 +4,7 @@ import axios from 'axios';
 import base64url from 'base64url';
 import {BrowserWindow, shell} from 'electron';
 import {
+  AppAuthorizationRequestOrdinalVDXFObject,
   AppEncryptionRequestDetails,
   AppEncryptionRequestOrdinalVDXFObject,
   CREATE_WALLET_BACKUP_DETAILS_VDXF_ORDINAL,
@@ -29,14 +30,17 @@ import {
   VERUSPAY_INVOICE_DETAILS_VDXF_ORDINAL,
   VerusPayInvoiceDetailsOrdinalVDXFObject,
 } from 'verus-typescript-primitives';
+import {hasAppAuthorizationRequest} from 'verusid-ts-client';
 
 import {pushMessage} from '../../../ipc/ipc';
+import {appAuthorizationChecks} from '../../utils/appAuthorization';
 import {
   assertConsentCaller,
   assertNamedSigner,
   assertSupportedRequest,
   parseGenericRequestHex,
   requestedCredentialKeys,
+  requestHashOf,
 } from '../../utils/genericRequest';
 import {assertResponseAnswersRequest} from '../../utils/genericResponseAnswers';
 import {
@@ -158,7 +162,12 @@ interface ProvisioningSession {
 }
 
 // The request details Desktop executes for the consent window, each at most once.
-type DetailKind = 'app-encryption' | 'identity-update' | 'invoice' | 'data-packet';
+type DetailKind =
+  | 'app-encryption'
+  | 'identity-update'
+  | 'invoice'
+  | 'data-packet'
+  | 'app-authorization';
 
 interface PendingEntry {
   fingerprint: string;
@@ -709,10 +718,16 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
   };
 
   const assertSameScope = (entry: PendingEntry, scope?: string): void => {
-    if (scope !== undefined && entry.credentialScope !== scope) {
+    if (entry.credentialScope !== scope) {
       throw new Error('App keys are only derived for the app this request is from.');
     }
   };
+
+  const isHandshake = (request?: GenericRequest): boolean =>
+    request != null && hasAppAuthorizationRequest(request);
+
+  const approvalKey = (entry: PendingEntry): string =>
+    detailKey('app-authorization', entry.requestHash);
 
   const markSignatureVerified = (fingerprint: string): void => {
     for (const entry of pendingRequests.values()) {
@@ -794,12 +809,18 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
 
     const [, entry] = match;
     assertSameIdentity(entry, identity);
-    assertSameScope(entry, scope);
+    if (kind === 'app-encryption') {
+      assertSameScope(entry, scope);
+      if (isHandshake(entry.request) && entry.answers?.has(approvalKey(entry)) !== true) {
+        throw new Error('Approve the app before its keys are made.');
+      }
+    }
     const details = entry.boundDetails as string[];
     details.splice(details.indexOf(key), 1);
     let finished = false;
 
     return Object.freeze({
+      request: entry.request,
       consume(answer?: unknown) {
         if (finished) return;
         finished = true;
@@ -818,6 +839,41 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     matchingEntries(entry => entry.boundDetails?.includes(detailKey(kind, detailJSON)) === true)
       .length > 0;
 
+  api.loginConsentUi.pendingRequestOf = (
+    kind: DetailKind,
+    detailJSON: unknown
+  ): GenericRequest | undefined =>
+    matchingEntries(entry => entry.boundDetails?.includes(detailKey(kind, detailJSON)) === true)[0]?.[1]
+      .request;
+
+  api.loginConsentUi.pendingRequestByHash = (requestHash: unknown): GenericRequest => {
+    const isRequest = (entry: PendingEntry) =>
+      entry.request != null && entry.requestHash != null && entry.requestHash === requestHash;
+    const [match] = matchingEntries(isRequest);
+    if (match == null) {
+      assertSignatureVerified(isRequest);
+      throw new Error('This request is not the focused login-consent request');
+    }
+
+    return match[1].request as GenericRequest;
+  };
+
+  api.loginConsentUi.approvalOf = (
+    requestHash: unknown
+  ): {request: GenericRequest; identity: string} => {
+    const entry = [...pendingRequests.values()].find(
+      candidate =>
+        pendingEntryIsLive(candidate) &&
+        candidate.signatureVerified === true &&
+        candidate.requestHash === requestHash &&
+        candidate.identity != null &&
+        candidate.answers?.has(approvalKey(candidate)) === true
+    );
+    if (entry == null) throw new Error('This request has no approval to check.');
+
+    return {request: entry.request as GenericRequest, identity: entry.identity as string};
+  };
+
   // For the execute routes: only the consent window gets a claim on its detail.
   api.loginConsentUi.beginCallerDetail = (
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -831,11 +887,23 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     return api.loginConsentUi.beginPendingDetail(kind, detailJSON, identity, scope);
   };
 
-  api.loginConsentUi.pendingCredentialKeys = (scope: string): string[] => {
-    const [match] = matchingEntries(
+  const credentialEntries = (scope: string): [number, PendingEntry][] =>
+    matchingEntries(
       entry => entry.credentialScope === scope && entry.requiresEncryptedDetails === true
     );
+
+  api.loginConsentUi.pendingCredentialKeys = (scope: string): string[] => {
+    const [match] = credentialEntries(scope);
     return match?.[1].request == null ? [] : requestedCredentialKeys(match[1].request);
+  };
+
+  api.loginConsentUi.pendingCredentialRequest = (scope: string): GenericRequest => {
+    const [match] = credentialEntries(scope);
+    if (match?.[1].request == null) {
+      throw new Error('No focused login-consent request is pending for this scope');
+    }
+
+    return match[1].request;
   };
 
   api.loginConsentUi.recordCredentials = (
@@ -843,9 +911,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     identity: string,
     credentials: Array<Record<string, unknown>>
   ): void => {
-    const matches = matchingEntries(
-      entry => entry.credentialScope === scope && entry.requiresEncryptedDetails === true
-    );
+    const matches = credentialEntries(scope);
     if (matches.length !== 1) {
       throw new Error('No focused login-consent request is pending for this scope');
     }
@@ -936,6 +1002,17 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     return beginVerifiedClaim(genericResponseMatcher(response));
   };
 
+  const assertMayRelease = async (request: GenericRequest, response: string): Promise<void> => {
+    const signed = new GenericResponse();
+    signed.fromBuffer(Buffer.from(response, 'hex'));
+
+    await appAuthorizationChecks(api).assertMayRelease(
+      ROOT_SYSTEM_NAME,
+      request,
+      signed.signature.identityID.toIAddress()
+    );
+  };
+
   // Add a slight delay to allow the user to see the desktop GUI briefly.
   const minimizeAfterPost = (): void => {
     setTimeout(() => {
@@ -1024,6 +1101,9 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
   // An invoice is bound by its bytes, since its route reads it from the request. A data packet is
   // bound once per item and statement, each signed with its own approval.
   const detailKey = (kind: DetailKind, json: unknown): string => {
+    if (kind === 'app-authorization') {
+      return `${kind}:${String(json)}`;
+    }
     if (kind === 'invoice') {
       return `${kind}:${(json as {toBuffer(): Buffer}).toBuffer().toString('hex')}`;
     }
@@ -1051,6 +1131,9 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
       }
       if (detail instanceof VerusPayInvoiceDetailsOrdinalVDXFObject) {
         return [detailKey('invoice', detail.data)];
+      }
+      if (detail instanceof AppAuthorizationRequestOrdinalVDXFObject) {
+        return [detailKey('app-authorization', requestHashOf(request).toString('hex'))];
       }
       if (detail instanceof DataPacketRequestOrdinalVDXFObject) {
         const count = detail.data.signableObjects.length + (detail.data.statements ?? []).length;
@@ -1100,7 +1183,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
         credentialScope: request.appOrDelegatorID
           ? request.appOrDelegatorID.toIAddress()
           : (request.signature?.identityID.toIAddress() ?? null),
-        requestHash: request.getRawDataSha256().toString('hex'),
+        requestHash: requestHashOf(request).toString('hex'),
         boundDetails: Object.freeze(boundDetailsOf(request)),
         responseUris: snapshotResponseUris(request),
         requiresEncryptedDetails: request.hasEncryptResponseToAddress(),
@@ -1267,6 +1350,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
                   throw new Error('Desktop only delivers the response it signed for this request');
                 }
                 const uris = bindResponseUrisToRequest(data.uris, snapshot.responseUris);
+                await assertMayRelease(snapshot.request, data.response);
                 await api.loginConsentUi.respond(data.response, uris);
               } else if (snapshot.version === 'v2') {
                 // A v2 request with nothing to answer (a gift card claim, an invoice) ends without

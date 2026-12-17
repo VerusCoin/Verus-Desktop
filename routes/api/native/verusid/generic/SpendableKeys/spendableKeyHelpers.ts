@@ -11,13 +11,13 @@ import {
 } from 'verus-typescript-primitives';
 import {VerusdRpcInterface} from 'verusd-rpc-ts-client';
 
-import {VRPC_ENDPOINTS} from '../../../utils/constants/urls';
+import {VRPC_ENDPOINTS} from '../../../../utils/constants/urls';
 
-import {getCurrencyValueSats, IdentityResult, unwrapRpc} from './daemonHelpers';
+import {getCurrencyValueSats, IdentityResult, unwrapRpc} from '../daemonHelpers';
 
 // dev_options.ts uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const {ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('../../../utils/constants/dev_options');
+const {ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('../../../../utils/constants/dev_options');
 
 // Ported from Verus Mobile's src/utils/spendableKey/spendableKey.js, keeping its function names.
 // Shared by the gift card routes: create, unlock, discover, claim and fund.

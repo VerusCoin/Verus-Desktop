@@ -1,5 +1,6 @@
 import {GenericRequest} from 'verus-typescript-primitives';
 
+import {route} from '../../../../utils/consentRoute';
 import {assertIndex, parseGenericRequestHex} from '../../../../utils/genericRequest';
 
 import {spendableKeyDetailsOrdinalToMnemonic} from './spendableKeyHelpers';
@@ -21,35 +22,15 @@ export default (api: any) => {
     return {address: keys.pub};
   };
 
-  api.setPost(
+  route(
+    api,
     '/native/verusid/generic/unlock_spendable_key',
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async (req: any, res: any) => {
-      const {request, detailIndex, password} = req.body;
-
-      try {
-        const result = await api.native.verusid.generic.unlock_spendable_key(
-          parseGenericRequestHex(request),
-          detailIndex,
-          password
-        );
-
-        res.send(
-          JSON.stringify({
-            msg: 'success',
-            result,
-          })
-        );
-      } catch (e) {
-        const message = e instanceof Error ? e.message : String(e);
-        res.send(
-          JSON.stringify({
-            msg: 'error',
-            result: message,
-          })
-        );
-      }
-    },
+    ({request, detailIndex, password}) =>
+      api.native.verusid.generic.unlock_spendable_key(
+        parseGenericRequestHex(request),
+        detailIndex,
+        password
+      ),
     true
   );
 

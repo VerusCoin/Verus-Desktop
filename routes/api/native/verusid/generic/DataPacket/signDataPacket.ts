@@ -5,11 +5,13 @@ import {
   GenericRequest,
 } from 'verus-typescript-primitives';
 
+import {appAuthorizationChecks} from '../../../../utils/appAuthorization';
+import {consentRoute, withClaim} from '../../../../utils/consentRoute';
 import {
-  assertConsentCallerOnRootSystem,
   assertIndex,
+  assertWalletCanSign,
   parseGenericRequestHex,
-} from '../../../utils/genericRequest';
+} from '../../../../utils/genericRequest';
 
 export const assertDataPacketIsForSigning = (details: DataPacketRequestDetails): void => {
   const hasFlag = (flag: typeof details.flags) => details.flags.and(flag).eq(flag);
@@ -64,6 +66,7 @@ export default (api: any) => {
     assertIndex(objectIndex, 'data packet item');
     const bytes = getDataPacketObjects(details)[objectIndex];
     if (bytes == null) throw new Error('Data packet item not found at specified index');
+    assertWalletCanSign(await api.native.get_identity(chainTicker, address));
 
     // The item may be private, so it stays out of Desktop's log.
     const result = await api.native.sign_data(
@@ -74,44 +77,33 @@ export default (api: any) => {
     return result.signaturedata;
   };
 
-  api.setPost(
+  consentRoute(
+    api,
     '/native/verusid/generic/sign_data_packet',
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async (req: any, res: any) => {
-      const {chainTicker, request, detailIndex, objectIndex, address} = req.body;
-      let pendingDetail = null;
+    {subject: 'data packet', encrypted: true},
+    ({chainTicker, request, detailIndex, objectIndex, address}, req) => {
+      const details = getDataPacketDetails(parseGenericRequestHex(request), detailIndex);
+      assertIndex(objectIndex, 'data packet item');
 
-      try {
-        assertConsentCallerOnRootSystem(req, chainTicker, 'data packet');
-        const details = getDataPacketDetails(parseGenericRequestHex(request), detailIndex);
-        assertIndex(objectIndex, 'data packet item');
-        // The consent window may only sign each item of a packet of its focused request, once.
-        pendingDetail = api.loginConsentUi.beginCallerDetail(
-          req,
-          'data-packet',
-          {packet: details, objectIndex},
-          address
-        );
-        const result = await api.native.verusid.generic.sign_data_packet(
-          chainTicker,
-          details,
-          objectIndex,
-          address
-        );
-
-        pendingDetail?.consume(result);
-        res.send(JSON.stringify({msg: 'success', result}));
-      } catch (e) {
-        pendingDetail?.release();
-        res.send(
-          JSON.stringify({
-            msg: 'error',
-            result: e instanceof Error ? e.message : String(e),
-          })
-        );
-      }
-    },
-    true
+      return withClaim(
+        () =>
+          api.loginConsentUi.beginCallerDetail(
+            req,
+            'data-packet',
+            {packet: details, objectIndex},
+            address
+          ),
+        async (claim: {request: GenericRequest}) => {
+          await appAuthorizationChecks(api).assertMayAnswer(chainTicker, claim.request, address);
+          return api.native.verusid.generic.sign_data_packet(
+            chainTicker,
+            details,
+            objectIndex,
+            address
+          );
+        }
+      );
+    }
   );
 
   return api;

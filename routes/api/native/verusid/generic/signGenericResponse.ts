@@ -6,10 +6,12 @@ import {
   VerifiableSignatureData,
 } from 'verus-typescript-primitives';
 
+import {appAuthorizationChecks} from '../../../utils/appAuthorization';
+import {consentRoute, withClaim} from '../../../utils/consentRoute';
 import {
-  assertConsentCallerOnRootSystem,
   assertSignInConstraints,
-  hasSignInConstraints,
+  assertSignInNotExpired,
+  assertWalletCanSign,
 } from '../../../utils/genericRequest';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -67,55 +69,37 @@ export default (api: any) => {
     response.setFlags();
   };
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  api.setPost('/native/verusid/generic/sign_generic_response', async (req: any, res: any) => {
-    const {chainTicker, response} = req.body;
-    let pendingClaim = null;
+  consentRoute(
+    api,
+    '/native/verusid/generic/sign_generic_response',
+    {subject: 'response', encrypted: true},
+    ({chainTicker, response}) =>
+      withClaim(
+        () => api.loginConsentUi.beginPendingGenericResponse(response),
+        async (claim: {request?: GenericRequest; consume(): void; release(): void}) => {
+          const genericResponse = new GenericResponse();
+          genericResponse.fromBuffer(Buffer.from(response, 'hex'));
 
-    try {
-      // Same rule as the v1 sign_response: the consent window can only sign the answer to the
-      // focused request it was opened for, once.
-      assertConsentCallerOnRootSystem(req, chainTicker, 'response');
-      pendingClaim = api.loginConsentUi.beginPendingGenericResponse(response);
+          if (claim.request != null) {
+            const signer = genericResponse.signature.identityID.toIAddress();
+            const identity = await api.native.get_identity(chainTicker, signer);
 
-      // The response comes in as a hex string of the buffer representation.
-      const genericResponse = new GenericResponse();
-      genericResponse.fromBuffer(Buffer.from(response, 'hex'));
+            assertWalletCanSign(identity);
+            assertSignInNotExpired(claim.request);
+            await appAuthorizationChecks(api).assertMayAnswer(chainTicker, claim.request, signer);
+            assertSignInConstraints(claim.request, identity?.identity ?? {});
+            await encryptResponseDetails(chainTicker, claim.request, genericResponse);
+          }
 
-      if (pendingClaim.request != null) {
-        if (hasSignInConstraints(pendingClaim.request)) {
-          const signer = await api.native.get_identity(
+          const signedResponse = await api.native.verusid.generic.sign_response(
             chainTicker,
-            genericResponse.signature.identityID.toIAddress()
+            genericResponse
           );
-          assertSignInConstraints(pendingClaim.request, signer?.identity ?? {});
-        }
-        await encryptResponseDetails(chainTicker, pendingClaim.request, genericResponse);
-      }
 
-      const signedResponse = await api.native.verusid.generic.sign_response(
-        chainTicker,
-        genericResponse
-      );
-      const signedHex = signedResponse.toBuffer().toString('hex');
-      pendingClaim.consume(signedHex);
-      res.send(
-        JSON.stringify({
-          msg: 'success',
-          result: signedHex,
-        })
-      );
-    } catch (e) {
-      if (pendingClaim != null) pendingClaim.release();
-      const message = e instanceof Error ? e.message : String(e);
-      res.send(
-        JSON.stringify({
-          msg: 'error',
-          result: message,
-        })
-      );
-    }
-  }, true);
+          return signedResponse.toBuffer().toString('hex');
+        }
+      )
+  );
 
   return api;
 };

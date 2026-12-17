@@ -109,6 +109,14 @@ const IRREVERSIBLE_ROUTE_SPECS = Object.freeze({
       alwaysRestrictCaller: true,
     }
   ),
+  "/native/verusid/generic/approve_app_authorization": spec(
+    "Approve an app's delegate to send you requests",
+    ["chainTicker", "identity", "networkFee"],
+    {
+      allowedCallerIds: [LOGIN_CONSENT_APPLICATION_ID],
+      alwaysRestrictCaller: true,
+    }
+  ),
   "/native/setidentitytimelock": spec("Change an identity timelock on-chain", [
     "chain", "identity", "lock",
   ]),

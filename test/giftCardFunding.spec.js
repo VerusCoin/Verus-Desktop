@@ -104,3 +104,146 @@ describe("claim fee UTXOs", function () {
     assert.strictEqual(selectUtxosForAmount([utxo(4000, 0), utxo(5000, 1)], 10000n), null);
   });
 });
+
+describe("gift identity control", function () {
+  const { toIAddress } = require("verus-typescript-primitives");
+  const { ROOT_SYSTEM_NAME } = require("../routes/api/utils/constants/dev_options");
+  const {
+    assertGiftIdentitySupported,
+    giftIdentityControlError,
+    isLeftoverTooSmallToSweep,
+  } = require("../routes/api/native/verusid/generic/spendableKeyHelpers");
+  const {
+    controlsClaimedIdentity,
+  } = require("../routes/api/native/verusid/generic/claimSpendableKey");
+  const {
+    getIdentityAuthorityIssues,
+  } = require("../routes/api/native/verusid/generic/discoverSpendableKeyClaims");
+
+  const GIFT_ID = toIAddress("gift", ROOT_SYSTEM_NAME);
+  const GIVER_ID = toIAddress("giver", ROOT_SYSTEM_NAME);
+  const authority = (address) => ({ toAddress: () => address });
+  const claim = (recoveryauthority, revocationauthority) => ({
+    identityAddress: GIFT_ID,
+    result: { identity: { identityaddress: GIFT_ID, recoveryauthority, revocationauthority } },
+  });
+  const nativeUtxo = (satoshis) => ({
+    txid: "ab".repeat(32),
+    outputIndex: 0,
+    script: `76a914${"11".repeat(20)}88ac`,
+    satoshis,
+  });
+
+  it("refuses an identity under a control token", function () {
+    assert.equal(giftIdentityControlError({ flags: 0 }), null);
+    assert.equal(giftIdentityControlError({}), null);
+    assert.match(giftIdentityControlError({ flags: 4 }), /control token/);
+    assert.match(giftIdentityControlError({ flags: 4 | 1 }), /control token/);
+    assert.throws(() => assertGiftIdentitySupported({ flags: 4 }), /control token/);
+    assert.doesNotThrow(() => assertGiftIdentitySupported({ flags: 0 }));
+  });
+
+  it("keeps funds on the identity only when it is its own recovery and revocation authority", function () {
+    const identity = (recovery, revocation) => ({
+      recoveryAuthority: authority(recovery),
+      revocationAuthority: authority(revocation),
+    });
+
+    assert.equal(controlsClaimedIdentity(identity(GIFT_ID, GIFT_ID), GIFT_ID), true);
+    assert.equal(controlsClaimedIdentity(identity(GIVER_ID, GIFT_ID), GIFT_ID), false);
+    assert.equal(controlsClaimedIdentity(identity(GIFT_ID, GIVER_ID), GIFT_ID), false);
+    assert.equal(controlsClaimedIdentity(identity(GIVER_ID, GIVER_ID), GIFT_ID), false);
+  });
+
+  it("lists each outside authority by name", async function () {
+    const rpc = {
+      getIdentity: async (address) => ({
+        result: {
+          fullyqualifiedname: `giver.${ROOT_SYSTEM_NAME}@`,
+          identity: { identityaddress: address },
+        },
+      }),
+    };
+    const giver = `giver.${ROOT_SYSTEM_NAME}@`;
+
+    assert.deepEqual(
+      await getIdentityAuthorityIssues(rpc, ROOT_SYSTEM_NAME, claim(GIFT_ID, GIFT_ID)),
+      []
+    );
+    assert.deepEqual(
+      await getIdentityAuthorityIssues(rpc, ROOT_SYSTEM_NAME, claim(GIVER_ID, GIFT_ID)),
+      [{ label: "Recovery ID", authority: GIVER_ID, authorityDisplay: giver }]
+    );
+    assert.deepEqual(
+      await getIdentityAuthorityIssues(rpc, ROOT_SYSTEM_NAME, claim(GIVER_ID, GIVER_ID)),
+      [
+        { label: "Recovery ID", authority: GIVER_ID, authorityDisplay: giver },
+        { label: "Revocation ID", authority: GIVER_ID, authorityDisplay: giver },
+      ]
+    );
+  });
+
+  it("shows the authority's address when its name cannot be looked up", async function () {
+    const rpc = {
+      getIdentity: async () => {
+        throw new Error("lookup failed");
+      },
+    };
+    const warn = console.warn;
+    console.warn = () => {};
+
+    try {
+      assert.deepEqual(
+        await getIdentityAuthorityIssues(rpc, ROOT_SYSTEM_NAME, claim(GIFT_ID, GIVER_ID)),
+        [{ label: "Revocation ID", authority: GIVER_ID, authorityDisplay: GIVER_ID }]
+      );
+    } finally {
+      console.warn = warn;
+    }
+  });
+
+  it("leaves a leftover on the card only when it cannot pay its own sweep fee", function () {
+    const fee = Number(SPENDABLE_KEY_CLAIM_FEE_SATS);
+
+    assert.equal(isLeftoverTooSmallToSweep(ROOT_SYSTEM_ID, []), true);
+    assert.equal(isLeftoverTooSmallToSweep(ROOT_SYSTEM_ID, [nativeUtxo(fee)]), true);
+    assert.equal(isLeftoverTooSmallToSweep(ROOT_SYSTEM_ID, [nativeUtxo(fee + 1)]), false);
+    assert.equal(
+      isLeftoverTooSmallToSweep(ROOT_SYSTEM_ID, [nativeUtxo(fee), nativeUtxo(1)]),
+      false
+    );
+  });
+});
+
+describe("gift card key", function () {
+  const {
+    SpendableKeyDetails,
+    SpendableKeyDetailsOrdinalVDXFObject,
+  } = require("verus-typescript-primitives");
+  const {
+    spendableKeyDetailsOrdinalToMnemonic,
+  } = require("../routes/api/native/verusid/generic/spendableKeyHelpers");
+  const key = (encryptionformat) =>
+    new SpendableKeyDetailsOrdinalVDXFObject({
+      data: SpendableKeyDetails.fromJson({
+        flags: 0,
+        seedformat: 1,
+        encryptionformat,
+        KDFIters: 0,
+        data: "11".repeat(32),
+      }),
+    });
+
+  it("opens an unencrypted key as 24 words", async function () {
+    const words = await spendableKeyDetailsOrdinalToMnemonic(key(0));
+
+    assert.equal(words.split(" ").length, 24);
+  });
+
+  it("refuses an unencrypted key that names an unknown encryption format", async function () {
+    await assert.rejects(
+      spendableKeyDetailsOrdinalToMnemonic(key(2)),
+      /Unsupported seed details encryption format/
+    );
+  });
+});
