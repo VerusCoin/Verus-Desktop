@@ -1,6 +1,6 @@
 import {GenericRequest} from 'verus-typescript-primitives';
 
-import {assertIndex, parseGenericRequestHex} from '../../../utils/genericRequest';
+import {assertIndex, parseGenericRequestHex} from '../../../../utils/genericRequest';
 
 import {spendableKeyDetailsOrdinalToMnemonic} from './spendableKeyHelpers';
 
