@@ -10,6 +10,7 @@ module.exports = (api) => {
    * @param {Boolean} [tokenupdate] If true and a tokenized ID control token exists, uses the token to perform the update
    * @param {Number} [feeoffer] The non-standard fee amount to pay for the transaction
    * @param {Number} [sourceoffunds] The transparent or private address to source all funds for fees to preserve privacy of the identity
+   * @param {Object} [options] callDaemon options, { redactLogs: true } keeps the call out of the live log
    */
   api.native.update_identity = (
     coin,
@@ -17,7 +18,8 @@ module.exports = (api) => {
     returntx = false,
     tokenupdate = false,
     feeoffer = undefined,
-    sourceoffunds = undefined
+    sourceoffunds = undefined,
+    options = undefined
   ) => {
 
     const params = [
@@ -33,7 +35,8 @@ module.exports = (api) => {
         .callDaemon(
           coin,
           "updateidentity",
-          params
+          params,
+          options
         )
       .then(resultObj => {
         resolve(resultObj)

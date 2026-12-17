@@ -1054,6 +1054,9 @@ export default (api: any) => {
       } = req.body;
 
       try {
+        if (req?.api_header?.app_id !== 'VERUS_LOGIN_CONSENT_UI') {
+          throw new Error('Only the login consent window can preview a gift card claim');
+        }
         assertRootSystem(chainTicker, 'spendable key');
 
         const result = await api.native.verusid.generic.preview_spendable_key_claim(
