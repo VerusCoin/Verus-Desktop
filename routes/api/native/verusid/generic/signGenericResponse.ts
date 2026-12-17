@@ -6,7 +6,11 @@ import {
   VerifiableSignatureData,
 } from 'verus-typescript-primitives';
 
-import {assertConsentCallerOnRootSystem} from '../../../utils/genericRequest';
+import {
+  assertConsentCallerOnRootSystem,
+  assertSignInConstraints,
+  hasSignInConstraints,
+} from '../../../utils/genericRequest';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default (api: any) => {
@@ -71,22 +75,21 @@ export default (api: any) => {
     try {
       // Same rule as the v1 sign_response: the consent window can only sign the answer to the
       // focused request it was opened for, once.
-      if (req.api_header && req.api_header.app_id === 'VERUS_LOGIN_CONSENT_UI') {
-        assertConsentCallerOnRootSystem(req, chainTicker, 'response');
-        if (
-          api.loginConsentUi == null ||
-          typeof api.loginConsentUi.beginPendingGenericResponse !== 'function'
-        ) {
-          throw new Error('Login-consent session validation is unavailable');
-        }
-        pendingClaim = api.loginConsentUi.beginPendingGenericResponse(response);
-      }
+      assertConsentCallerOnRootSystem(req, chainTicker, 'response');
+      pendingClaim = api.loginConsentUi.beginPendingGenericResponse(response);
 
       // The response comes in as a hex string of the buffer representation.
       const genericResponse = new GenericResponse();
       genericResponse.fromBuffer(Buffer.from(response, 'hex'));
 
-      if (pendingClaim?.request != null) {
+      if (pendingClaim.request != null) {
+        if (hasSignInConstraints(pendingClaim.request)) {
+          const signer = await api.native.get_identity(
+            chainTicker,
+            genericResponse.signature.identityID.toIAddress()
+          );
+          assertSignInConstraints(pendingClaim.request, signer?.identity ?? {});
+        }
         await encryptResponseDetails(chainTicker, pendingClaim.request, genericResponse);
       }
 
@@ -95,7 +98,7 @@ export default (api: any) => {
         genericResponse
       );
       const signedHex = signedResponse.toBuffer().toString('hex');
-      if (pendingClaim != null) pendingClaim.consume(signedHex);
+      pendingClaim.consume(signedHex);
       res.send(
         JSON.stringify({
           msg: 'success',

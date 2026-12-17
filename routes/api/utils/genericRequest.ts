@@ -1,4 +1,9 @@
-import {GenericRequest, UserDataRequestOrdinalVDXFObject} from 'verus-typescript-primitives';
+import {
+  AuthenticationRequestOrdinalVDXFObject,
+  GenericRequest,
+  RecipientConstraint,
+  UserDataRequestOrdinalVDXFObject,
+} from 'verus-typescript-primitives';
 
 // dev_options.ts uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -43,9 +48,57 @@ export const namedSigners = (request: GenericRequest): string[] =>
       : []
   );
 
+export const requestedCredentialKeys = (request: GenericRequest): string[] =>
+  request.details.flatMap(detail =>
+    detail instanceof UserDataRequestOrdinalVDXFObject
+      ? (detail.data.searchDataKey ?? []).flatMap(item => Object.keys(item))
+      : []
+  );
+
+export interface SignInIdentity {
+  identityaddress?: string;
+  systemid?: string;
+  parent?: string;
+}
+
+export const assertSignInConstraints = (request: GenericRequest, identity: SignInIdentity): void => {
+  for (const detail of request.details) {
+    if (!(detail instanceof AuthenticationRequestOrdinalVDXFObject)) continue;
+
+    const constraints = detail.data.recipientConstraints ?? [];
+    const allowed = (type: number): string[] =>
+      constraints.filter(constraint => constraint.type === type).map(c => c.identity.toIAddress());
+    const fails = (type: number, value?: string): boolean => {
+      const values = allowed(type);
+      return values.length > 0 && (value == null || !values.includes(value));
+    };
+
+    if (
+      fails(RecipientConstraint.REQUIRED_ID, identity.identityaddress) ||
+      fails(RecipientConstraint.REQUIRED_SYSTEM, identity.systemid) ||
+      fails(RecipientConstraint.REQUIRED_PARENT, identity.parent)
+    ) {
+      throw new Error('This sign-in cannot be answered by the identity that signs the reply.');
+    }
+  }
+};
+
+export const hasSignInConstraints = (request: GenericRequest): boolean =>
+  request.details.some(
+    detail =>
+      detail instanceof AuthenticationRequestOrdinalVDXFObject &&
+      (detail.data.recipientConstraints ?? []).length > 0
+  );
+
 export const assertNamedSigner = (request: GenericRequest | undefined, identity: string): void => {
   const named = (request == null ? [] : namedSigners(request)).find(signer => signer !== identity);
   if (named != null) throw new Error(`This request must be answered by ${named}.`);
+};
+
+export const assertConsentCaller = (req: {api_header?: {app_id?: string}} | undefined): void => {
+  if (req?.api_header?.app_id !== 'VERUS_LOGIN_CONSENT_UI') {
+    throw new Error('Only the login consent window can use this route.');
+  }
 };
 
 export const assertConsentCallerOnRootSystem = (
@@ -53,7 +106,8 @@ export const assertConsentCallerOnRootSystem = (
   chainTicker: string,
   subject: string
 ): void => {
-  if (req?.api_header?.app_id === 'VERUS_LOGIN_CONSENT_UI') assertRootSystem(chainTicker, subject);
+  assertConsentCaller(req);
+  assertRootSystem(chainTicker, subject);
 };
 
 // An index from a window must be a whole number before it picks a detail or an item, so a string

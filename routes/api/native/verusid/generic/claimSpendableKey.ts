@@ -4,7 +4,11 @@ import {I_ADDR_VERSION, R_ADDR_VERSION} from 'verus-typescript-primitives/dist/c
 import {VerusdRpcInterface} from 'verusd-rpc-ts-client';
 import {primitives, VerusIdInterface} from 'verusid-ts-client';
 
-import {assertIndex, assertRootSystem, parseGenericRequestHex} from '../../../utils/genericRequest';
+import {
+  assertConsentCallerOnRootSystem,
+  assertIndex,
+  parseGenericRequestHex,
+} from '../../../utils/genericRequest';
 
 import {getRootRpc, IdentityResult, isRAddress, satsToCoins, unwrapRpc} from './daemonHelpers';
 import {CurrencyClaim, discoverSpendableKeyClaims} from './discoverSpendableKeyClaims';
@@ -1054,10 +1058,7 @@ export default (api: any) => {
       } = req.body;
 
       try {
-        if (req?.api_header?.app_id !== 'VERUS_LOGIN_CONSENT_UI') {
-          throw new Error('Only the login consent window can preview a gift card claim');
-        }
-        assertRootSystem(chainTicker, 'spendable key');
+        assertConsentCallerOnRootSystem(req, chainTicker, 'spendable key');
 
         const result = await api.native.verusid.generic.preview_spendable_key_claim(
           parseGenericRequestHex(request),
@@ -1094,7 +1095,7 @@ export default (api: any) => {
       } = req.body;
 
       try {
-        assertRootSystem(chainTicker, 'spendable key');
+        assertConsentCallerOnRootSystem(req, chainTicker, 'spendable key');
 
         const result = await api.native.verusid.generic.claim_spendable_key(
           parseGenericRequestHex(request),

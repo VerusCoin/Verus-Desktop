@@ -46,12 +46,6 @@ module.exports = (api) => {
       if (!loginConsentCaller) {
         throw new Error("Only the login consent window can use this route.");
       }
-      if (
-        api.loginConsentUi == null ||
-        typeof api.loginConsentUi.beginProvisioningSigning !== "function"
-      ) {
-        throw new Error("Login Consent provisioning authorization is unavailable");
-      }
       signingClaim = api.loginConsentUi.beginProvisioningSigning(
         capability,
         request,
@@ -64,7 +58,7 @@ module.exports = (api) => {
           request,
           raddress
         );
-      if (signingClaim != null) signingClaim.register(signedRequest);
+      signingClaim.register(signedRequest);
 
       res.send(
         JSON.stringify({

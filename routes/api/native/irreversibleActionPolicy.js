@@ -57,7 +57,7 @@ const IRREVERSIBLE_ROUTE_SPECS = Object.freeze({
     "chainTicker", "expectedCurrencies", "destinationAddress", "privateAddress", "detailIndex",
     "networkFee",
   ], {
-    allowedCallerIds: [MAIN_APPLICATION_ID, LOGIN_CONSENT_APPLICATION_ID],
+    allowedCallerIds: [LOGIN_CONSENT_APPLICATION_ID],
     alwaysRestrictCaller: true,
   }),
   // The request is left out: only these fields are paid, after the route checks them against it.
@@ -65,7 +65,7 @@ const IRREVERSIBLE_ROUTE_SPECS = Object.freeze({
     "chainTicker", "currency", "currencyId", "amount", "destination", "address", "tag", "source",
     "sourceName", "networkFee",
   ], {
-    allowedCallerIds: [MAIN_APPLICATION_ID, LOGIN_CONSENT_APPLICATION_ID],
+    allowedCallerIds: [LOGIN_CONSENT_APPLICATION_ID],
     alwaysRestrictCaller: true,
   }),
   "/electrum/sendtx": spec("Sign and broadcast a Lite-wallet transaction", [
@@ -96,7 +96,7 @@ const IRREVERSIBLE_ROUTE_SPECS = Object.freeze({
     ["chainTicker", "fromID", "toID", "detailJSON"],
     {
       detailFormat: "app-encryption",
-      allowedCallerIds: [MAIN_APPLICATION_ID, LOGIN_CONSENT_APPLICATION_ID],
+      allowedCallerIds: [LOGIN_CONSENT_APPLICATION_ID],
       alwaysRestrictCaller: true,
     }
   ),
@@ -105,7 +105,7 @@ const IRREVERSIBLE_ROUTE_SPECS = Object.freeze({
     ["chainTicker", "detailJSON"],
     {
       detailFormat: "identity-update",
-      allowedCallerIds: [MAIN_APPLICATION_ID, LOGIN_CONSENT_APPLICATION_ID],
+      allowedCallerIds: [LOGIN_CONSENT_APPLICATION_ID],
       alwaysRestrictCaller: true,
     }
   ),
@@ -140,7 +140,7 @@ const IRREVERSIBLE_ROUTE_SPECS = Object.freeze({
   ], {
     signingOnly: true,
     detailFormat: "data-packet",
-    allowedCallerIds: [MAIN_APPLICATION_ID, LOGIN_CONSENT_APPLICATION_ID],
+    allowedCallerIds: [LOGIN_CONSENT_APPLICATION_ID],
     alwaysRestrictCaller: true,
   }),
   "/native/verusid/login/sign_response": spec("Sign a VerusID login consent response", [
@@ -156,7 +156,7 @@ const IRREVERSIBLE_ROUTE_SPECS = Object.freeze({
   ], {
     signingOnly: true,
     detailFormat: "generic-response",
-    allowedCallerIds: [MAIN_APPLICATION_ID, LOGIN_CONSENT_APPLICATION_ID],
+    allowedCallerIds: [LOGIN_CONSENT_APPLICATION_ID],
     alwaysRestrictCaller: true,
   }),
   "/native/verusid/provision/sign_id_provisioning_request": spec(

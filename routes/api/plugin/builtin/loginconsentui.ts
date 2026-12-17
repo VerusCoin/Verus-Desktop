@@ -6,7 +6,6 @@ import {BrowserWindow, shell} from 'electron';
 import {
   AppEncryptionRequestDetails,
   AppEncryptionRequestOrdinalVDXFObject,
-  AppEncryptionResponseOrdinalVDXFObject,
   CREATE_WALLET_BACKUP_DETAILS_VDXF_ORDINAL,
   Credential,
   DataPacketRequestOrdinalVDXFObject,
@@ -33,9 +32,11 @@ import {
 
 import {pushMessage} from '../../../ipc/ipc';
 import {
+  assertConsentCaller,
   assertNamedSigner,
   assertSupportedRequest,
   parseGenericRequestHex,
+  requestedCredentialKeys,
 } from '../../utils/genericRequest';
 import {assertResponseAnswersRequest} from '../../utils/genericResponseAnswers';
 import {
@@ -169,7 +170,7 @@ interface PendingEntry {
   credentialScope?: string | null;
   // The request's app encryption and identity update details, each executable once.
   boundDetails?: string[];
-  // v2: Desktop only delivers the answer with its details encrypted (assertGenericResponseCanLeave).
+  // v2: Desktop only delivers the answer with its details encrypted.
   requiresEncryptedDetails?: boolean;
   signatureVerified: boolean;
   request?: GenericRequest;
@@ -222,30 +223,6 @@ const bindResponseUrisToRequest = (
 
     return match;
   });
-};
-
-// Like Verus Mobile (responseDeliverySecurity.js): app keys never leave unencrypted, and the reply to
-// a request that named encryptResponseToAddress only leaves with its details encrypted.
-const assertGenericResponseCanLeave = (hex: unknown, requiresEncryptedDetails: boolean): void => {
-  if (typeof hex !== 'string') {
-    throw new Error('Generic response must be a hex string');
-  }
-
-  const buffer = Buffer.from(hex, 'hex');
-  const response = new GenericResponse();
-  if (response.fromBuffer(buffer) !== buffer.length) {
-    throw new Error('Generic response is invalid');
-  }
-
-  if (response.details.some(detail => detail instanceof AppEncryptionResponseOrdinalVDXFObject)) {
-    throw new Error('Refusing to deliver an unencrypted app encryption response');
-  }
-
-  if (requiresEncryptedDetails && !response.detailsAreEncrypted()) {
-    throw new Error(
-      'Refusing to deliver an unencrypted response to a request that asked for encryption'
-    );
-  }
 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -731,6 +708,12 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     }
   };
 
+  const assertSameScope = (entry: PendingEntry, scope?: string): void => {
+    if (scope !== undefined && entry.credentialScope !== scope) {
+      throw new Error('App keys are only derived for the app this request is from.');
+    }
+  };
+
   const markSignatureVerified = (fingerprint: string): void => {
     for (const entry of pendingRequests.values()) {
       if (entry.fingerprint === fingerprint) entry.signatureVerified = true;
@@ -798,7 +781,8 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
   api.loginConsentUi.beginPendingDetail = (
     kind: DetailKind,
     detailJSON: unknown,
-    identity?: string
+    identity?: string,
+    scope?: string
   ) => {
     const key = detailKey(kind, detailJSON);
     const isBound = (entry: PendingEntry) => entry.boundDetails?.includes(key) === true;
@@ -810,12 +794,12 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
 
     const [, entry] = match;
     assertSameIdentity(entry, identity);
+    assertSameScope(entry, scope);
     const details = entry.boundDetails as string[];
     details.splice(details.indexOf(key), 1);
     let finished = false;
 
     return Object.freeze({
-      scope: entry.credentialScope ?? null,
       consume(answer?: unknown) {
         if (finished) return;
         finished = true;
@@ -834,18 +818,25 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     matchingEntries(entry => entry.boundDetails?.includes(detailKey(kind, detailJSON)) === true)
       .length > 0;
 
-  // For the execute routes: the consent window gets a claim on its detail; the main window, which
-  // is only guarded by the native prompt, gets null.
+  // For the execute routes: only the consent window gets a claim on its detail.
   api.loginConsentUi.beginCallerDetail = (
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     req: any,
     kind: DetailKind,
     detailJSON: unknown,
-    identity?: string
-  ) =>
-    req?.api_header?.app_id === ReservedPluginTypes.VERUS_LOGIN_CONSENT_UI
-      ? api.loginConsentUi.beginPendingDetail(kind, detailJSON, identity)
-      : null;
+    identity?: string,
+    scope?: string
+  ) => {
+    assertConsentCaller(req);
+    return api.loginConsentUi.beginPendingDetail(kind, detailJSON, identity, scope);
+  };
+
+  api.loginConsentUi.pendingCredentialKeys = (scope: string): string[] => {
+    const [match] = matchingEntries(
+      entry => entry.credentialScope === scope && entry.requiresEncryptedDetails === true
+    );
+    return match?.[1].request == null ? [] : requestedCredentialKeys(match[1].request);
+  };
 
   api.loginConsentUi.recordCredentials = (
     scope: string,
@@ -1276,7 +1267,6 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
                   throw new Error('Desktop only delivers the response it signed for this request');
                 }
                 const uris = bindResponseUrisToRequest(data.uris, snapshot.responseUris);
-                assertGenericResponseCanLeave(data.response, snapshot.requiresEncryptedDetails);
                 await api.loginConsentUi.respond(data.response, uris);
               } else if (snapshot.version === 'v2') {
                 // A v2 request with nothing to answer (a gift card claim, an invoice) ends without

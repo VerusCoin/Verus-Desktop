@@ -208,38 +208,29 @@ export default (api: any) => {
     '/native/get_credentials_by_scope',
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async (req: any, res: any) => {
-      const {coin, address, scope, credentialKeys} = req.body;
-      const header = req.api_header || {};
-      const callerId = header.builtin === true ? header.app_id : undefined;
-      const isMainWindow =
-        header.builtin === true && (callerId == null || callerId === 'VERUS_DESKTOP_MAIN');
+      const {coin, address, scope} = req.body;
 
       try {
-        // Decrypted credentials only go to Desktop itself, or to the consent window for the app
-        // its focused request is from.
-        if (callerId === 'VERUS_LOGIN_CONSENT_UI') {
-          assertConsentCallerOnRootSystem(req, coin, 'saved logins request');
-          if (
-            api.loginConsentUi == null ||
-            typeof api.loginConsentUi.hasPendingCredentialScope !== 'function' ||
-            !api.loginConsentUi.hasPendingCredentialScope(scope)
-          ) {
-            throw new Error('No focused login-consent request is pending for this scope');
-          }
-        } else if (!isMainWindow) {
-          throw new Error('This caller cannot read credentials');
+        // Decrypted credentials only go to the consent window for the app its focused request
+        // is from.
+        assertConsentCallerOnRootSystem(req, coin, 'saved logins request');
+        if (!api.loginConsentUi.hasPendingCredentialScope(scope)) {
+          throw new Error('No focused login-consent request is pending for this scope');
+        }
+
+        const requestedKeys: string[] = api.loginConsentUi.pendingCredentialKeys(scope);
+        if (requestedKeys.length === 0) {
+          throw new Error('This request does not ask for saved logins.');
         }
 
         const result = await api.native.get_credentials_by_scope(
           coin,
           address,
           scope,
-          credentialKeys
+          requestedKeys
         );
 
-        if (callerId === 'VERUS_LOGIN_CONSENT_UI') {
-          api.loginConsentUi.recordCredentials(scope, address, result);
-        }
+        api.loginConsentUi.recordCredentials(scope, address, result);
 
         res.send(
           JSON.stringify({

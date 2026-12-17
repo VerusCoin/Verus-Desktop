@@ -6,7 +6,12 @@ import {
 } from 'verus-typescript-primitives';
 import {VerusdRpcInterface} from 'verusd-rpc-ts-client';
 
-import {assertIndex, assertRootSystem, parseGenericRequestHex} from '../../../utils/genericRequest';
+import {
+  assertConsentCallerOnRootSystem,
+  assertIndex,
+  assertRootSystem,
+  parseGenericRequestHex,
+} from '../../../utils/genericRequest';
 
 import {
   dryRunSendCurrency,
@@ -448,6 +453,7 @@ export default (api: any) => {
       const {chainTicker, request, detailIndex, amount, destination, source} = req.body;
 
       try {
+        assertConsentCallerOnRootSystem(req, chainTicker, 'invoice');
         res.send(
           JSON.stringify({
             msg: 'success',
@@ -479,6 +485,7 @@ export default (api: any) => {
       let pendingDetail = null;
 
       try {
+        assertConsentCallerOnRootSystem(req, chainTicker, 'invoice');
         const genericRequest = parseGenericRequestHex(request);
         // The consent window may only pay an invoice of its focused request, once.
         pendingDetail = api.loginConsentUi.beginCallerDetail(

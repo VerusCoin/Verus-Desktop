@@ -31,12 +31,6 @@ module.exports = (api) => {
       // one is present, verification also activates that exact window-bound
       // provisioning session; omitting it can never activate the proxy.
       if (loginConsentCaller && capability != null) {
-        if (
-          api.loginConsentUi == null ||
-          typeof api.loginConsentUi.beginProvisioningRequestVerification !== "function"
-        ) {
-          throw new Error("Login Consent provisioning authorization is unavailable");
-        }
         verificationClaim =
           api.loginConsentUi.beginProvisioningRequestVerification(
             capability,

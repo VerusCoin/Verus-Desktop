@@ -32,12 +32,6 @@ module.exports = api => {
       // Same rule as verify_request: only a request with provisioning gets a capability,
       // and verifying with it activates that window's provisioning session.
       if (loginConsentCaller && capability != null) {
-        if (
-          api.loginConsentUi == null ||
-          typeof api.loginConsentUi.beginGenericProvisioningRequestVerification !== 'function'
-        ) {
-          throw new Error('Login Consent provisioning authorization is unavailable');
-        }
         verificationClaim = api.loginConsentUi.beginGenericProvisioningRequestVerification(
           capability,
           request

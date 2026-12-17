@@ -40,15 +40,9 @@ module.exports = (api) => {
 
     try {
       assertConsentCaller(req);
-      if (
-        api.loginConsentUi == null ||
-        typeof api.loginConsentUi.beginPendingResponse !== "function"
-      ) {
-        throw new Error("Login-consent session validation is unavailable");
-      }
       pendingClaim = api.loginConsentUi.beginPendingResponse(response);
       const signedResponse = await api.native.verusid.login.sign_response(chainTicker, response);
-      if (pendingClaim != null) pendingClaim.consume();
+      pendingClaim.consume();
       res.send(
         JSON.stringify({
           msg: "success",
