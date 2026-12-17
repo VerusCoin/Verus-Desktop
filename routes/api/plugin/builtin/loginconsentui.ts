@@ -7,6 +7,8 @@ import {
   AppEncryptionRequestDetails,
   AppEncryptionRequestOrdinalVDXFObject,
   AppEncryptionResponseOrdinalVDXFObject,
+  CREATE_WALLET_BACKUP_DETAILS_VDXF_ORDINAL,
+  Credential,
   DataPacketRequestOrdinalVDXFObject,
   GENERIC_REQUEST_DEEPLINK_VDXF_KEY,
   GENERIC_RESPONSE_DEEPLINK_VDXF_KEY,
@@ -24,11 +26,14 @@ import {
   LoginConsentResponse,
   ProvisionIdentityDetailsOrdinalVDXFObject,
   ResponseURI,
+  SPENDABLE_KEY_DETAILS_VDXF_ORDINAL,
+  VERUSPAY_INVOICE_DETAILS_VDXF_ORDINAL,
   VerusPayInvoiceDetailsOrdinalVDXFObject,
 } from 'verus-typescript-primitives';
 
 import {pushMessage} from '../../../ipc/ipc';
 import {parseGenericRequestHex} from '../../utils/genericRequest';
+import {assertResponseAnswersRequest} from '../../utils/genericResponseAnswers';
 import {
   bindRedirectToRequest,
   CALLBACK_MAX_BYTES,
@@ -41,6 +46,9 @@ import {
 } from '../../utils/loginConsentSecurity';
 import {ReservedPluginTypes} from '../../utils/plugin/builtin';
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const {ROOT_SYSTEM_NAME} = require('../../utils/constants/dev_options');
+
 const PROVISIONING_CAPABILITY_BYTES = 32;
 const PROVISIONING_SESSION_MAX_AGE_MS = 4 * 60 * 60 * 1000;
 const PROVISIONING_MAX_VERIFICATION_ATTEMPTS = 3;
@@ -49,6 +57,12 @@ const PROVISIONING_MAX_SUBMISSIONS = 8;
 const PROVISIONING_MAX_STATUS_REQUESTS = 32;
 const PROVISIONING_MAX_STATUS_URIS = 4;
 const PROVISIONING_STATUS_MIN_INTERVAL_MS = 1000;
+const UNSIGNED_DETAIL_TYPES = [
+  VERUSPAY_INVOICE_DETAILS_VDXF_ORDINAL,
+  SPENDABLE_KEY_DETAILS_VDXF_ORDINAL,
+  CREATE_WALLET_BACKUP_DETAILS_VDXF_ORDINAL,
+];
+const REQUEST_NOT_VERIFIED = 'Desktop has not verified the signature of this request.';
 
 interface RedirectInfo {
   type?: string;
@@ -99,6 +113,7 @@ type DeeplinkSnapshot =
       fingerprint: string;
       credentialScope: string | null;
       redirects: readonly RequestRedirect[];
+      signatureVerified: boolean;
     }
   | {
       version: 'v2';
@@ -108,6 +123,8 @@ type DeeplinkSnapshot =
       boundDetails: readonly string[];
       responseUris: readonly ResponseURIJson[];
       requiresEncryptedDetails: boolean;
+      signatureVerified: boolean;
+      request: GenericRequest;
     };
 
 // Where a request's provisioning goes, and the challenge ID its provisioning request must carry.
@@ -150,6 +167,11 @@ interface PendingEntry {
   boundDetails?: string[];
   // v2: Desktop only delivers the answer with its details encrypted (assertGenericResponseCanLeave).
   requiresEncryptedDetails?: boolean;
+  signatureVerified: boolean;
+  request?: GenericRequest;
+  answers?: Map<string, unknown>;
+  credentials?: string[];
+  identity?: string;
   inFlight: boolean;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   window: any;
@@ -165,6 +187,12 @@ interface LoginConsentUiDependencies {
   lookup?: any;
   now?: () => number;
 }
+
+const canBeUnsigned = (request: GenericRequest): boolean =>
+  !request.isSigned() &&
+  !request.hasAppOrDelegatorID() &&
+  request.details.length > 0 &&
+  request.details.every(detail => UNSIGNED_DETAIL_TYPES.some(type => detail.type.eq(type)));
 
 const snapshotResponseUris = (request: GenericRequest): readonly ResponseURIJson[] =>
   Object.freeze((request.responseURIs ?? []).map(uri => Object.freeze(uri.toJson())));
@@ -681,27 +709,63 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     });
   };
 
-  const matchingEntries = (matches: (entry: PendingEntry) => boolean): [number, PendingEntry][] =>
+  const interactiveEntries = (matches: (entry: PendingEntry) => boolean): [number, PendingEntry][] =>
     [...pendingRequests.entries()].filter(
       ([, entry]) => matches(entry) && entry.inFlight !== true && pendingEntryIsInteractive(entry)
     );
 
+  const matchingEntries = (matches: (entry: PendingEntry) => boolean): [number, PendingEntry][] =>
+    interactiveEntries(entry => matches(entry) && entry.signatureVerified === true);
+
+  const assertSignatureVerified = (matches: (entry: PendingEntry) => boolean): void => {
+    if (interactiveEntries(matches).length > 0) throw new Error(REQUEST_NOT_VERIFIED);
+  };
+
+  const assertSameIdentity = (entry: PendingEntry, identity?: string): void => {
+    if (identity != null && entry.identity != null && entry.identity !== identity) {
+      throw new Error('All details in one response must use the same identity.');
+    }
+  };
+
+  const markSignatureVerified = (fingerprint: string): void => {
+    for (const entry of pendingRequests.values()) {
+      if (entry.fingerprint === fingerprint) entry.signatureVerified = true;
+    }
+  };
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const matchingPendingEntries = (response: any): [number, PendingEntry][] => {
+  api.loginConsentUi.confirmLoginRequestSignature = (request: any): void =>
+    markSignatureVerified(requestFingerprint(request));
+
+  api.loginConsentUi.confirmGenericRequestSignature = (
+    chainTicker: unknown,
+    request: GenericRequest
+  ): void => {
+    if (chainTicker === ROOT_SYSTEM_NAME) markSignatureVerified(genericRequestFingerprint(request));
+  };
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const pendingResponseMatcher = (response: any) => {
     const fingerprint = responseRequestFingerprint(response);
-    return matchingEntries(entry => entry.fingerprint === fingerprint);
+    return (entry: PendingEntry) => entry.fingerprint === fingerprint;
   };
 
   // A v2 response names its request by hash; each window's request can be answered once.
-  const matchingGenericResponseEntries = (response: string): [number, PendingEntry][] => {
+  const genericResponseMatcher = (response: string) => {
     const genericResponse = new GenericResponse();
     genericResponse.fromBuffer(Buffer.from(response, 'hex'));
     if (genericResponse.requestHash == null) throw new Error('The response has no request hash');
     const requestHash = genericResponse.requestHash.toString('hex');
-    return matchingEntries(
-      entry => entry.requestHash === requestHash && entry.responseSigned !== true
-    );
+    return (entry: PendingEntry) =>
+      entry.requestHash === requestHash && entry.responseSigned !== true;
   };
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const matchingPendingEntries = (response: any): [number, PendingEntry][] =>
+    matchingEntries(pendingResponseMatcher(response));
+
+  const matchingGenericResponseEntries = (response: string): [number, PendingEntry][] =>
+    matchingEntries(genericResponseMatcher(response));
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   api.loginConsentUi.hasPendingResponse = (response: any): boolean => {
@@ -729,22 +793,29 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
   // release() puts it back if executing failed, so the window can try again.
   api.loginConsentUi.beginPendingDetail = (
     kind: DetailKind,
-    detailJSON: unknown
+    detailJSON: unknown,
+    identity?: string
   ) => {
     const key = detailKey(kind, detailJSON);
-    const [match] = matchingEntries(entry => entry.boundDetails?.includes(key) === true);
+    const isBound = (entry: PendingEntry) => entry.boundDetails?.includes(key) === true;
+    const [match] = matchingEntries(isBound);
     if (match == null) {
+      assertSignatureVerified(isBound);
       throw new Error('This request detail is not part of the focused login-consent request');
     }
 
     const [, entry] = match;
+    assertSameIdentity(entry, identity);
     const details = entry.boundDetails as string[];
     details.splice(details.indexOf(key), 1);
     let finished = false;
 
     return Object.freeze({
-      consume() {
+      consume(answer?: unknown) {
+        if (finished) return;
         finished = true;
+        if (identity != null) entry.identity = identity;
+        if (answer !== undefined) entry.answers?.set(key, answer);
       },
       release() {
         if (finished) return;
@@ -754,17 +825,44 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     });
   };
 
+  api.loginConsentUi.hasPendingDetail = (kind: DetailKind, detailJSON: unknown): boolean =>
+    matchingEntries(entry => entry.boundDetails?.includes(detailKey(kind, detailJSON)) === true)
+      .length > 0;
+
   // For the execute routes: the consent window gets a claim on its detail; the main window, which
   // is only guarded by the native prompt, gets null.
   api.loginConsentUi.beginCallerDetail = (
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     req: any,
     kind: DetailKind,
-    detailJSON: unknown
+    detailJSON: unknown,
+    identity?: string
   ) =>
     req?.api_header?.app_id === ReservedPluginTypes.VERUS_LOGIN_CONSENT_UI
-      ? api.loginConsentUi.beginPendingDetail(kind, detailJSON)
+      ? api.loginConsentUi.beginPendingDetail(kind, detailJSON, identity)
       : null;
+
+  api.loginConsentUi.recordCredentials = (
+    scope: string,
+    identity: string,
+    credentials: Array<Record<string, unknown>>
+  ): void => {
+    const matches = matchingEntries(
+      entry => entry.credentialScope === scope && entry.requiresEncryptedDetails === true
+    );
+    if (matches.length !== 1) {
+      throw new Error('No focused login-consent request is pending for this scope');
+    }
+
+    const [, entry] = matches[0];
+    assertSameIdentity(entry, identity);
+    entry.identity = identity;
+    for (const credential of credentials) {
+      entry.credentials?.push(
+        new Credential(JSON.parse(JSON.stringify(credential))).toBuffer().toString('hex')
+      );
+    }
+  };
 
   api.loginConsentUi.hasPendingGenericResponse = (response: string): boolean => {
     try {
@@ -812,12 +910,34 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     });
   };
 
+  const beginVerifiedClaim = (matches: (entry: PendingEntry) => boolean) => {
+    const found = matchingEntries(matches);
+    if (found.length === 0) assertSignatureVerified(matches);
+    return beginPendingClaim(found);
+  };
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   api.loginConsentUi.beginPendingResponse = (response: any) =>
-    beginPendingClaim(matchingPendingEntries(response));
+    beginVerifiedClaim(pendingResponseMatcher(response));
 
-  api.loginConsentUi.beginPendingGenericResponse = (response: string) =>
-    beginPendingClaim(matchingGenericResponseEntries(response));
+  api.loginConsentUi.beginPendingGenericResponse = (response: string) => {
+    const matches = matchingGenericResponseEntries(response);
+    if (matches.length === 1) {
+      const [, entry] = matches[0];
+      const parsed = new GenericResponse();
+      parsed.fromBuffer(Buffer.from(response, 'hex'));
+      assertResponseAnswersRequest(entry.request as GenericRequest, parsed, {
+        answerOf: (kind, detailJSON) => entry.answers?.get(detailKey(kind, detailJSON)),
+        credentials: entry.credentials ?? [],
+        identity: entry.identity ?? null,
+      });
+      return Object.freeze({
+        ...beginVerifiedClaim(genericResponseMatcher(response)),
+        request: entry.request,
+      });
+    }
+    return beginVerifiedClaim(genericResponseMatcher(response));
+  };
 
   // Add a slight delay to allow the user to see the desktop GUI briefly.
   const minimizeAfterPost = (): void => {
@@ -968,6 +1088,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
         credentialScope:
           typeof deeplink.data?.signing_id === 'string' ? deeplink.data.signing_id : null,
         redirects: snapshotRequestRedirects(deeplink.data),
+        signatureVerified: false,
       });
     }
 
@@ -985,6 +1106,8 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
         boundDetails: Object.freeze(boundDetailsOf(request)),
         responseUris: snapshotResponseUris(request),
         requiresEncryptedDetails: request.hasEncryptResponseToAddress(),
+        signatureVerified: canBeUnsigned(request),
+        request,
       });
     }
 
@@ -1189,6 +1312,10 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
               boundDetails: snapshot.version === 'v2' ? [...snapshot.boundDetails] : [],
               requiresEncryptedDetails:
                 snapshot.version === 'v2' ? snapshot.requiresEncryptedDetails : undefined,
+              signatureVerified: snapshot.signatureVerified,
+              request: snapshot.version === 'v2' ? snapshot.request : undefined,
+              answers: new Map(),
+              credentials: [],
               inFlight: false,
               window: pluginWindow,
               provisioning,

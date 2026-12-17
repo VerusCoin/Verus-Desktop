@@ -1,4 +1,10 @@
-import {GenericResponse, VerifiableSignatureData} from 'verus-typescript-primitives';
+import {
+  DataDescriptor,
+  DataDescriptorOrdinalVDXFObject,
+  GenericRequest,
+  GenericResponse,
+  VerifiableSignatureData,
+} from 'verus-typescript-primitives';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default (api: any) => {
@@ -30,6 +36,31 @@ export default (api: any) => {
     return response;
   };
 
+  const encryptResponseDetails = async (
+    coin: string,
+    request: GenericRequest,
+    response: GenericResponse
+  ): Promise<void> => {
+    if (!request.hasEncryptResponseToAddress() || response.details.length === 0) return;
+
+    const hadMultiDetails = response.hasMultiDetails() || response.details.length > 1;
+    response.setFlags();
+
+    const encrypted = DataDescriptor.fromJson(
+      await api.native.verusid.generic.encrypt_generic_response_details(
+        coin,
+        response.getDetailsBuffer().toString('hex'),
+        response.signature.identityID.toIAddress(),
+        request.encryptResponseToAddress.toAddressString()
+      )
+    );
+
+    response.details = [new DataDescriptorOrdinalVDXFObject({data: encrypted})];
+    response.flags = response.flags.or(GenericResponse.FLAG_DETAILS_ARE_ENCRYPTED);
+    if (hadMultiDetails) response.flags = response.flags.or(GenericResponse.FLAG_MULTI_DETAILS);
+    response.setFlags();
+  };
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   api.setPost('/native/verusid/generic/sign_generic_response', async (req: any, res: any) => {
     const {chainTicker, response} = req.body;
@@ -51,6 +82,10 @@ export default (api: any) => {
       // The response comes in as a hex string of the buffer representation.
       const genericResponse = new GenericResponse();
       genericResponse.fromBuffer(Buffer.from(response, 'hex'));
+
+      if (pendingClaim?.request != null) {
+        await encryptResponseDetails(chainTicker, pendingClaim.request, genericResponse);
+      }
 
       const signedResponse = await api.native.verusid.generic.sign_response(
         chainTicker,
@@ -74,7 +109,7 @@ export default (api: any) => {
         })
       );
     }
-  });
+  }, true);
 
   return api;
 };
