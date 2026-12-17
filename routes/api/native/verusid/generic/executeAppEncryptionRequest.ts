@@ -3,6 +3,7 @@ import {
   AppEncryptionResponseDetails,
 } from 'verus-typescript-primitives';
 
+import {assertConsentCallerOnRootSystem} from '../../../utils/genericRequest';
 import {ZGetEncryptionAddressResult} from '../../zgetencryptionaddress';
 
 // The daemon's encryption index limit (ZIP32_HARDENED_KEY_LIMIT - 1), the same check as Verus Mobile.
@@ -108,6 +109,7 @@ export default (api: any) => {
       let pendingDetail = null;
 
       try {
+        assertConsentCallerOnRootSystem(req, chainTicker, 'app keys request');
         // The consent window may only get keys its focused request asks for, once.
         pendingDetail = api.loginConsentUi.beginCallerDetail(
           req,

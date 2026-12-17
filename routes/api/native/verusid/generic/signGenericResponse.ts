@@ -6,6 +6,8 @@ import {
   VerifiableSignatureData,
 } from 'verus-typescript-primitives';
 
+import {assertConsentCallerOnRootSystem} from '../../../utils/genericRequest';
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default (api: any) => {
   api.native.verusid.generic.sign_response = async (coin: string, response: GenericResponse) => {
@@ -70,6 +72,7 @@ export default (api: any) => {
       // Same rule as the v1 sign_response: the consent window can only sign the answer to the
       // focused request it was opened for, once.
       if (req.api_header && req.api_header.app_id === 'VERUS_LOGIN_CONSENT_UI') {
+        assertConsentCallerOnRootSystem(req, chainTicker, 'response');
         if (
           api.loginConsentUi == null ||
           typeof api.loginConsentUi.beginPendingGenericResponse !== 'function'

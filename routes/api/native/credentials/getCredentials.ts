@@ -7,6 +7,7 @@ import {
   IdentityDefinition,
 } from 'verus-typescript-primitives';
 
+import {assertConsentCallerOnRootSystem} from '../../utils/genericRequest';
 import {ZGetEncryptionAddressResult} from '../zgetencryptionaddress';
 
 interface VdxfIdResult {
@@ -217,6 +218,7 @@ export default (api: any) => {
         // Decrypted credentials only go to Desktop itself, or to the consent window for the app
         // its focused request is from.
         if (callerId === 'VERUS_LOGIN_CONSENT_UI') {
+          assertConsentCallerOnRootSystem(req, coin, 'saved logins request');
           if (
             api.loginConsentUi == null ||
             typeof api.loginConsentUi.hasPendingCredentialScope !== 'function' ||

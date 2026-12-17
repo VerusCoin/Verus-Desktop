@@ -5,7 +5,11 @@ import {
   GenericRequest,
 } from 'verus-typescript-primitives';
 
-import {assertIndex, parseGenericRequestHex} from '../../../utils/genericRequest';
+import {
+  assertConsentCallerOnRootSystem,
+  assertIndex,
+  parseGenericRequestHex,
+} from '../../../utils/genericRequest';
 
 export const assertDataPacketIsForSigning = (details: DataPacketRequestDetails): void => {
   const hasFlag = (flag: typeof details.flags) => details.flags.and(flag).eq(flag);
@@ -78,6 +82,7 @@ export default (api: any) => {
       let pendingDetail = null;
 
       try {
+        assertConsentCallerOnRootSystem(req, chainTicker, 'data packet');
         const details = getDataPacketDetails(parseGenericRequestHex(request), detailIndex);
         assertIndex(objectIndex, 'data packet item');
         // The consent window may only sign each item of a packet of its focused request, once.

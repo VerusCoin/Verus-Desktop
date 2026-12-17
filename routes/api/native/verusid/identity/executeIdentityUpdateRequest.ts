@@ -8,6 +8,7 @@ import {
 import {MIN_IDENTITY_UPDATE_EXPIRY_DELTA} from 'verusid-ts-client';
 
 import {encryptCredentialsInContentMultiMap} from '../../../utils/credentials/encryptCredentials';
+import {assertRootSystem} from '../../../utils/genericRequest';
 import {ZGetEncryptionAddressArgs, ZGetEncryptionAddressResult} from '../../zgetencryptionaddress';
 import {identityUpdateFeeSats, summarizeNetworkFees} from '../generic/networkFees';
 
@@ -23,6 +24,8 @@ module.exports = (api: any) => {
     coin: string,
     detail: IdentityUpdateRequestDetails
   ): Promise<object> => {
+    assertRootSystem(coin, 'identity update');
+
     // Replace any values that need to be encrypted before updating the identity.
     if (!detail.identity) {
       throw new Error('IdentityUpdateRequest does not contain an identity.');

@@ -32,7 +32,11 @@ import {
 } from 'verus-typescript-primitives';
 
 import {pushMessage} from '../../../ipc/ipc';
-import {parseGenericRequestHex} from '../../utils/genericRequest';
+import {
+  assertNamedSigner,
+  assertSupportedRequest,
+  parseGenericRequestHex,
+} from '../../utils/genericRequest';
 import {assertResponseAnswersRequest} from '../../utils/genericResponseAnswers';
 import {
   bindRedirectToRequest,
@@ -170,7 +174,7 @@ interface PendingEntry {
   signatureVerified: boolean;
   request?: GenericRequest;
   answers?: Map<string, unknown>;
-  credentials?: string[];
+  credentials?: Map<string, string[]>;
   identity?: string;
   inFlight: boolean;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -856,12 +860,13 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
 
     const [, entry] = matches[0];
     assertSameIdentity(entry, identity);
-    entry.identity = identity;
-    for (const credential of credentials) {
-      entry.credentials?.push(
+    assertNamedSigner(entry.request, identity);
+    entry.credentials?.set(
+      identity,
+      credentials.map(credential =>
         new Credential(JSON.parse(JSON.stringify(credential))).toBuffer().toString('hex')
-      );
-    }
+      )
+    );
   };
 
   api.loginConsentUi.hasPendingGenericResponse = (response: string): boolean => {
@@ -928,7 +933,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
       parsed.fromBuffer(Buffer.from(response, 'hex'));
       assertResponseAnswersRequest(entry.request as GenericRequest, parsed, {
         answerOf: (kind, detailJSON) => entry.answers?.get(detailKey(kind, detailJSON)),
-        credentials: entry.credentials ?? [],
+        credentialsOf: identity => entry.credentials?.get(identity) ?? [],
         identity: entry.identity ?? null,
       });
       return Object.freeze({
@@ -1094,6 +1099,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
 
     if (deeplink.id === GENERIC_REQUEST_DEEPLINK_VDXF_KEY.vdxfid) {
       const request = parseGenericRequestHex(deeplink.data);
+      assertSupportedRequest(request);
 
       return Object.freeze({
         version: 'v2',
@@ -1315,7 +1321,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
               signatureVerified: snapshot.signatureVerified,
               request: snapshot.version === 'v2' ? snapshot.request : undefined,
               answers: new Map(),
-              credentials: [],
+              credentials: new Map(),
               inFlight: false,
               window: pluginWindow,
               provisioning,

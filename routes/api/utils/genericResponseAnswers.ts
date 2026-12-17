@@ -22,6 +22,8 @@ import {
   VdxfUniValue,
 } from 'verus-typescript-primitives';
 
+import {namedSigners} from './genericRequest';
+
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {ROOT_SYSTEM_ID} = require('./constants/dev_options');
 
@@ -29,7 +31,7 @@ export type AnswerKind = 'app-encryption' | 'identity-update' | 'data-packet';
 
 export interface DesktopAnswers {
   answerOf: (kind: AnswerKind, detailJSON: unknown) => unknown;
-  credentials: readonly string[];
+  credentialsOf: (identity: string) => readonly string[];
   identity: string | null;
 }
 
@@ -81,7 +83,7 @@ const credentialAnswer = (
 export const assertResponseAnswersRequest = (
   request: GenericRequest,
   response: GenericResponse,
-  {answerOf, credentials, identity}: DesktopAnswers
+  {answerOf, credentialsOf, identity}: DesktopAnswers
 ): void => {
   if (response.detailsAreEncrypted()) fail();
   if (!sameAddress(response.requestID, request.requestID)) fail();
@@ -91,6 +93,8 @@ export const assertResponseAnswersRequest = (
 
   const signer = response.signature?.identityID?.toIAddress();
   if (signer == null || (identity != null && signer !== identity)) fail();
+  if (namedSigners(request).some(named => named !== signer)) fail();
+  const credentials = credentialsOf(signer as string);
 
   const given = response.details;
   const hasAppKeys = request.details.some(
