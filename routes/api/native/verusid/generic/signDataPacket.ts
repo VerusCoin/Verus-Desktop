@@ -81,10 +81,12 @@ export default (api: any) => {
         const details = getDataPacketDetails(parseGenericRequestHex(request), detailIndex);
         assertIndex(objectIndex, 'data packet item');
         // The consent window may only sign each item of a packet of its focused request, once.
-        pendingDetail = api.loginConsentUi.beginCallerDetail(req, 'data-packet', {
-          packet: details,
-          objectIndex,
-        });
+        pendingDetail = api.loginConsentUi.beginCallerDetail(
+          req,
+          'data-packet',
+          {packet: details, objectIndex},
+          address
+        );
         const result = await api.native.verusid.generic.sign_data_packet(
           chainTicker,
           details,
@@ -92,7 +94,7 @@ export default (api: any) => {
           address
         );
 
-        pendingDetail?.consume();
+        pendingDetail?.consume(result);
         res.send(JSON.stringify({msg: 'success', result}));
       } catch (e) {
         pendingDetail?.release();

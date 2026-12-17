@@ -179,7 +179,7 @@ module.exports = (api: any) => {
 
       try {
         if (
-          req?.api_header?.app_id === 'VERUS_LOGIN_CONSENT_UI' &&
+          req?.api_header?.app_id !== 'VERUS_LOGIN_CONSENT_UI' ||
           !api.loginConsentUi.hasPendingDetail('identity-update', detailJSON)
         ) {
           throw new Error('This request detail is not part of the focused login-consent request');
@@ -208,7 +208,12 @@ module.exports = (api: any) => {
 
       try {
         // The consent window may only update an identity its focused request asks for, once.
-        pendingDetail = api.loginConsentUi.beginCallerDetail(req, 'identity-update', detailJSON);
+        pendingDetail = api.loginConsentUi.beginCallerDetail(
+          req,
+          'identity-update',
+          detailJSON,
+          IdentityUpdateRequestDetails.fromJson(detailJSON).getIdentityAddress(IS_TESTNET)
+        );
         const detail = IdentityUpdateRequestDetails.fromJson(detailJSON);
         const result = await api.native.verusid.identity.execute_identity_update_request(
           chainTicker,
@@ -216,7 +221,7 @@ module.exports = (api: any) => {
           networkFee
         );
 
-        pendingDetail?.consume();
+        pendingDetail?.consume(result.txid);
         res.send(
           JSON.stringify({
             msg: 'success',

@@ -109,7 +109,12 @@ export default (api: any) => {
 
       try {
         // The consent window may only get keys its focused request asks for, once.
-        pendingDetail = api.loginConsentUi.beginCallerDetail(req, 'app-encryption', detailJSON);
+        pendingDetail = api.loginConsentUi.beginCallerDetail(
+          req,
+          'app-encryption',
+          detailJSON,
+          fromID
+        );
         const detail = AppEncryptionRequestDetails.fromJson(detailJSON);
 
         // Like Verus Mobile, the keys only ever leave encrypted to the request's own address.
@@ -145,7 +150,7 @@ export default (api: any) => {
           detail.encryptResponseToAddress.toAddressString()
         );
 
-        pendingDetail?.consume();
+        pendingDetail?.consume(result);
         res.send(
           JSON.stringify({
             msg: 'success',
