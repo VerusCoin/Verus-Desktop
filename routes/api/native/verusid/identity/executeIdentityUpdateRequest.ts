@@ -17,6 +17,7 @@ import {appAuthorizationChecks} from '../../../utils/appAuthorization';
 import {consentRoute, withClaim} from '../../../utils/consentRoute';
 import {encryptCredentialsInContentMultiMap} from '../../../utils/credentials/encryptCredentials';
 import {assertRootSystem, assertWalletCanSign} from '../../../utils/genericRequest';
+import {identityUpdateNamespaces} from '../../../utils/identityUpdateNamespaces';
 import {ZGetEncryptionAddressArgs, ZGetEncryptionAddressResult} from '../../zgetencryptionaddress';
 import {identityUpdateFeeSats, summarizeNetworkFees} from '../generic/networkFees';
 
@@ -232,6 +233,12 @@ module.exports = (api: any) => {
         () => api.loginConsentUi.beginCallerDetail(req, 'identity-update', detailJSON, identity),
         async (claim: {request: GenericRequest}) => {
           await appAuthorizationChecks(api).assertMayAnswer(chainTicker, claim.request, identity);
+          await identityUpdateNamespaces(api).assertNamespaceKeys(
+            chainTicker,
+            claim.request,
+            detail,
+            identity
+          );
           return api.native.verusid.identity.execute_identity_update_request(
             chainTicker,
             detail,

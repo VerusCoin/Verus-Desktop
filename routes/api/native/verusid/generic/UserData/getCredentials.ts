@@ -7,6 +7,7 @@ import {
   IdentityDefinition,
 } from 'verus-typescript-primitives';
 
+import {appAuthorizationChecks} from '../../../../utils/appAuthorization';
 import {consentRoute} from '../../../../utils/consentRoute';
 import {ZGetEncryptionAddressResult} from '../../../zgetencryptionaddress';
 
@@ -217,6 +218,12 @@ export default (api: any) => {
       if (requestedKeys.length === 0) {
         throw new Error('This request does not ask for saved logins.');
       }
+
+      await appAuthorizationChecks(api).assertMayAnswer(
+        coin,
+        api.loginConsentUi.pendingCredentialRequest(scope),
+        address
+      );
 
       const result = await api.native.get_credentials_by_scope(coin, address, scope, requestedKeys);
       api.loginConsentUi.recordCredentials(scope, address, result);

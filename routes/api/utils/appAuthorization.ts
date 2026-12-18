@@ -359,6 +359,16 @@ export const appAuthorizationChecks = (api: any) => {
     return answerers;
   };
 
+  const assertDelegatorGrant = async (
+    coin: string,
+    request: GenericRequest,
+    identityID: string
+  ): Promise<void> => {
+    if ((await currentApproval(coin, request, identityID)) == null) {
+      throw new Error(NO_CURRENT_APP_APPROVAL);
+    }
+  };
+
   const assertAppKeysUser = async (
     coin: string,
     request: GenericRequest,
@@ -380,5 +390,6 @@ export const appAuthorizationChecks = (api: any) => {
     assertMayRelease: (coin: string, request: GenericRequest, identityID: string) =>
       assertMayAnswer(coin, request, identityID, true),
     assertAppKeysUser,
+    assertDelegatorGrant,
   };
 };

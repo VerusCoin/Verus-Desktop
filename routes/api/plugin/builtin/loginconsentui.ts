@@ -140,11 +140,15 @@ type DeeplinkSnapshot =
 interface ProvisioningTarget {
   challengeId: string;
   webhookUri: string;
+  signerId: string;
+  systemId: string;
 }
 
 interface ProvisioningSession {
   capability: Buffer;
   challengeId: string;
+  signerId: string;
+  systemId: string;
   createdAt: number;
   webhookUri: string;
   requestVerified: boolean;
@@ -352,7 +356,13 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
   const loginProvisioningTarget = (request: any): ProvisioningTarget | null => {
     const webhookUri = provisioningWebhookForRequest(request);
     if (webhookUri == null) return null;
-    return {challengeId: new LoginConsentRequest(request).challenge.challenge_id, webhookUri};
+    const loginRequest = new LoginConsentRequest(request);
+    return {
+      challengeId: loginRequest.challenge.challenge_id,
+      webhookUri,
+      signerId: loginRequest.signing_id,
+      systemId: loginRequest.system_id,
+    };
   };
 
   // v2: the webhook is the uri of the one provision identity detail, and the consent window
@@ -372,11 +382,19 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     if (!request.hasRequestID() || request.requestID == null) {
       throw new Error('Generic provisioning request is missing a request ID');
     }
+    if (!request.isSigned() || request.signature == null) {
+      throw new Error('Generic provisioning request must be signed');
+    }
 
     const webhookUri = uri.getUriString();
     // Same rule as v1: reject an unusable/unsafe endpoint before issuing a capability.
     parsePublicHttpsUrl(webhookUri);
-    return {challengeId: request.requestID.toAddress(), webhookUri};
+    return {
+      challengeId: request.requestID.toAddress(),
+      webhookUri,
+      signerId: request.signature.identityID.toIAddress(),
+      systemId: request.signature.systemID.toIAddress(),
+    };
   };
 
   const decodeProvisioningCapability = (capability: unknown): Buffer | null => {
@@ -656,6 +674,17 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
         finished = true;
       },
     });
+  };
+
+  api.loginConsentUi.provisioningSourceOf = (
+    capability: unknown
+  ): {signerId: string; systemId: string} => {
+    const {signerId, systemId} = findProvisioningEntry(capability, {
+      requireFocus: false,
+      requireVisibility: false,
+    }).entry.provisioning;
+
+    return {signerId, systemId};
   };
 
   api.loginConsentUi.beginProvisioningStatusRequest = (capability: unknown, uri: unknown) => {
@@ -1195,17 +1224,21 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     throw new Error('Unsupported login consent deeplink type');
   };
 
-  const createProvisioningSession = (deeplink: Deeplink): ProvisioningSession | null => {
+  const createProvisioningSession = (
+    deeplink: Deeplink
+  ): {session: ProvisioningSession | null; error: string | null} => {
     try {
       const target =
         deeplink.id === GENERIC_REQUEST_DEEPLINK_VDXF_KEY.vdxfid
           ? genericProvisioningTarget(parseGenericRequestHex(deeplink.data))
           : loginProvisioningTarget(deeplink.data);
-      if (target == null) return null;
+      if (target == null) return {session: null, error: null};
 
-      return {
+      const session: ProvisioningSession = {
         capability: randomBytes(PROVISIONING_CAPABILITY_BYTES),
         challengeId: target.challengeId,
+        signerId: target.signerId,
+        systemId: target.systemId,
         createdAt: now(),
         webhookUri: target.webhookUri,
         requestVerified: false,
@@ -1221,11 +1254,16 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
         statusInFlight: false,
         lastStatusAt: 0,
       };
+
+      return {session, error: null};
     } catch (error) {
       if (typeof api.log === 'function') {
         api.log(error, 'loginConsentUi.provisioningCapability');
       }
-      return null;
+      return {
+        session: null,
+        error: `Getting a new identity is unavailable for this request. ${(error as Error).message}`,
+      };
     }
   };
 
@@ -1384,7 +1422,8 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
           },
           (pluginWindow: BrowserWindow) => {
             pendingWindowId = pluginWindow.id;
-            const provisioning = createProvisioningSession(deeplink);
+            const {session: provisioning, error: provisioningError} =
+              createProvisioningSession(deeplink);
 
             // sign_response and sign_generic_response need a matching focused window.
             // A v2: fingerprint never matches a v1 response, and only a v2 entry has a
@@ -1419,6 +1458,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
                 origin_app_info: originInfo,
                 provisioning_capability:
                   provisioning == null ? null : provisioning.capability.toString('hex'),
+                provisioning_error: provisioningError,
               },
               'VERUS_LOGIN_CONSENT_REQUEST'
             );
