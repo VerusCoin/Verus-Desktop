@@ -10,18 +10,7 @@ import {
   VdxfUniType,
 } from 'verus-typescript-primitives';
 
-interface GetVdxfIdResult {
-  vdxfid: string;
-  indexid: string;
-  hash160result: string;
-  qualifiedname: {
-    namespace: string;
-    name: string;
-  };
-  bounddata?: {
-    vdxfkey: string;
-  };
-}
+import {CredentialBucket} from './credentialBucket';
 
 // Replaces the credentials in the contentmultimap with their encrypted forms
 // in data descriptors.
@@ -31,16 +20,21 @@ export async function encryptCredentialsInContentMultiMap(
   coin: string,
   address: string,
   contentmultimap: FqnContentMultiMap,
-  ivk: string,
-  encryptionAddress: string
+  bucket: CredentialBucket
 ): Promise<void> {
   const searchKey = IDENTITY_CREDENTIAL.vdxfid;
   const valueArray = contentmultimap.kvContent.getByAddress(searchKey);
   if (!valueArray) return;
 
+  if (valueArray.some(value => Buffer.isBuffer(value))) {
+    throw new Error('Incorrect credential data format');
+  }
+
   for (let i = 0; i < valueArray.length; i++) {
     const vdxfUniValue = valueArray[i];
-    if (!(vdxfUniValue instanceof FqnVdxfUniValue)) continue;
+    if (!(vdxfUniValue instanceof FqnVdxfUniValue)) {
+      throw new Error('Incorrectly formatted credential entries');
+    }
     // vdxfUniValue.values doesn't work for key comparison since it uses a
     // different method for generating string keys than toIAddress() or toAddress().
     // We also have to completely rebuild the values array since we can't modify
@@ -58,7 +52,7 @@ export async function encryptCredentialsInContentMultiMap(
           {
             address: address,
             vdxfdata: {[vdxfkey]: credential.toJson()},
-            encrypttoaddress: encryptionAddress,
+            encrypttoaddress: bucket.address,
           },
           {redactLogs: true}
         );
@@ -75,27 +69,11 @@ export async function encryptCredentialsInContentMultiMap(
         // so we need to use hex buffer representations.
         newValues.push({[descriptorKey.toBuffer().toString('hex')]: dataDescriptor});
       } else {
-        newValues.push({[valueKey.toBuffer().toString('hex')]: valueType});
+        throw new Error('No inner credential key found in credential');
       }
     }
     vdxfUniValue.values = newValues;
   }
-  // Replace the credentials key with a hashed key.
-  const credentialKeyResult: GetVdxfIdResult = await api.native.get_vdxf_id(
-    coin,
-    IDENTITY_CREDENTIAL.vdxfid,
-    {
-      uint256: ivk,
-    },
-    {redactLogs: true}
-  );
-
-  if (!credentialKeyResult || !credentialKeyResult.vdxfid) {
-    throw new Error('Failed to generate credential key');
-  }
-
-  const credentialKey = credentialKeyResult.vdxfid;
-
-  contentmultimap.kvContent.setByAddress(credentialKey, valueArray);
+  contentmultimap.kvContent.setByAddress(bucket.outerKey, valueArray);
   contentmultimap.kvContent.deleteByAddress(searchKey);
 }

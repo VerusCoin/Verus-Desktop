@@ -1,169 +1,14 @@
 import {
-  ContentMultiMapRemoveKey,
-  CredentialKey,
-  CrossChainDataRefKey,
-  CURRENCY_ADDRESS,
-  CurrencyStartNotarizationKey,
   DATA_TYPE_DEFINEDKEY,
-  DataByteKey,
-  DataByteVectorKey,
-  DataCurrencyMapKey,
-  DataDescriptorKey,
-  DataInt16Key,
-  DataInt32Key,
-  DataInt32VectorKey,
-  DataInt64Key,
-  DataInt64VectorKey,
-  DataRatingsKey,
-  DataStringKey,
-  DataTransferDestinationKey,
-  DataUint16Key,
-  DataUint32Key,
-  DataUint64Key,
-  DataUint160Key,
-  DataUint256Key,
-  DataURLKey,
-  DataVectorKey,
   DefinedKey,
-  EncryptionDescriptorKey,
   GenericRequest,
   getDataKey,
-  ID_ADDRESS_VDXF_KEY,
-  ID_FULLYQUALIFIEDNAME_VDXF_KEY,
-  ID_PARENT_VDXF_KEY,
-  ID_SYSTEMID_VDXF_KEY,
-  IDENTITY_AUTH_SIG_VDXF_KEY,
-  IDENTITY_CREDENTIAL,
-  IDENTITY_CREDENTIAL_PLAINLOGIN,
-  IDENTITY_NAME_COMMITMENT_TXID,
-  IDENTITY_REGISTRATION_TXID,
-  IDENTITY_UPDATE_REQUEST_VDXF_KEY,
-  IDENTITY_UPDATE_RESPONSE_VDXF_KEY,
-  IDENTITY_UPDATE_TXID,
   IdentityUpdateRequestDetails,
-  LOGIN_CONSENT_CHALLENGE_VDXF_KEY,
-  LOGIN_CONSENT_CONTEXT_VDXF_KEY,
-  LOGIN_CONSENT_DECISION_VDXF_KEY,
-  LOGIN_CONSENT_ID_PROVISIONING_WEBHOOK_VDXF_KEY,
-  LOGIN_CONSENT_PROVISIONING_CHALLENGE_VDXF_KEY,
-  LOGIN_CONSENT_PROVISIONING_DECISION_VDXF_KEY,
-  LOGIN_CONSENT_PROVISIONING_ERROR_KEY_COMMIT_FAILED,
-  LOGIN_CONSENT_PROVISIONING_ERROR_KEY_CREATION_FAILED,
-  LOGIN_CONSENT_PROVISIONING_ERROR_KEY_NAMETAKEN,
-  LOGIN_CONSENT_PROVISIONING_ERROR_KEY_TRANSFER_FAILED,
-  LOGIN_CONSENT_PROVISIONING_ERROR_KEY_UNKNOWN,
-  LOGIN_CONSENT_PROVISIONING_REQUEST_VDXF_KEY,
-  LOGIN_CONSENT_PROVISIONING_RESPONSE_VDXF_KEY,
-  LOGIN_CONSENT_PROVISIONING_RESULT_STATE_COMPLETE,
-  LOGIN_CONSENT_PROVISIONING_RESULT_STATE_FAILED,
-  LOGIN_CONSENT_PROVISIONING_RESULT_STATE_PENDINGAPPROVAL,
-  LOGIN_CONSENT_PROVISIONING_RESULT_STATE_PENDINGREQUIREDINFO,
-  LOGIN_CONSENT_PROVISIONING_RESULT_VDXF_KEY,
-  LOGIN_CONSENT_REDIRECT_VDXF_KEY,
-  LOGIN_CONSENT_REQUEST_VDXF_KEY,
-  LOGIN_CONSENT_RESPONSE_SIG_VDXF_KEY,
-  LOGIN_CONSENT_RESPONSE_VDXF_KEY,
-  LOGIN_CONSENT_WEBHOOK_VDXF_KEY,
-  MMRDescriptorKey,
-  MMRLinksKey,
-  MultiMapKey,
   NULL_I_ADDR,
-  ProfileMediaKey,
-  SaltedDataKey,
-  SignatureDataKey,
-  SIGNED_SESSION_OBJECT,
-  SIGNED_SESSION_OBJECT_DATA,
-  TypeDefinitionKey,
-  UTXORefKey,
-  VectorUint256Key,
-  VERUSPAY_INVOICE_VDXF_KEY,
-  WALLET_VDXF_KEY,
-  ZMemoMessageKey,
-  ZMemoSignatureKey,
 } from 'verus-typescript-primitives';
 
 import {appAuthorizationChecks} from './appAuthorization';
-
-const KNOWN_KEYS = new Set(
-  [
-    DataByteKey,
-    DataInt16Key,
-    DataUint16Key,
-    DataInt32Key,
-    DataUint32Key,
-    DataInt64Key,
-    DataUint64Key,
-    DataUint160Key,
-    DataUint256Key,
-    DataStringKey,
-    DataVectorKey,
-    DataByteVectorKey,
-    DataInt32VectorKey,
-    DataInt64VectorKey,
-    DataCurrencyMapKey,
-    DataRatingsKey,
-    DataURLKey,
-    DataTransferDestinationKey,
-    UTXORefKey,
-    CrossChainDataRefKey,
-    EncryptionDescriptorKey,
-    SaltedDataKey,
-    DataDescriptorKey,
-    SignatureDataKey,
-    VectorUint256Key,
-    MMRLinksKey,
-    MMRDescriptorKey,
-    TypeDefinitionKey,
-    MultiMapKey,
-    ContentMultiMapRemoveKey,
-    ProfileMediaKey,
-    ZMemoMessageKey,
-    ZMemoSignatureKey,
-    CurrencyStartNotarizationKey,
-    VERUSPAY_INVOICE_VDXF_KEY,
-    IDENTITY_UPDATE_REQUEST_VDXF_KEY,
-    IDENTITY_UPDATE_RESPONSE_VDXF_KEY,
-    IDENTITY_AUTH_SIG_VDXF_KEY,
-    LOGIN_CONSENT_RESPONSE_SIG_VDXF_KEY,
-    LOGIN_CONSENT_REQUEST_VDXF_KEY,
-    LOGIN_CONSENT_RESPONSE_VDXF_KEY,
-    LOGIN_CONSENT_CHALLENGE_VDXF_KEY,
-    LOGIN_CONSENT_DECISION_VDXF_KEY,
-    WALLET_VDXF_KEY,
-    LOGIN_CONSENT_REDIRECT_VDXF_KEY,
-    LOGIN_CONSENT_WEBHOOK_VDXF_KEY,
-    LOGIN_CONSENT_CONTEXT_VDXF_KEY,
-    LOGIN_CONSENT_ID_PROVISIONING_WEBHOOK_VDXF_KEY,
-    ID_ADDRESS_VDXF_KEY,
-    ID_SYSTEMID_VDXF_KEY,
-    ID_FULLYQUALIFIEDNAME_VDXF_KEY,
-    ID_PARENT_VDXF_KEY,
-    LOGIN_CONSENT_PROVISIONING_REQUEST_VDXF_KEY,
-    LOGIN_CONSENT_PROVISIONING_CHALLENGE_VDXF_KEY,
-    LOGIN_CONSENT_PROVISIONING_DECISION_VDXF_KEY,
-    LOGIN_CONSENT_PROVISIONING_RESPONSE_VDXF_KEY,
-    LOGIN_CONSENT_PROVISIONING_RESULT_VDXF_KEY,
-    IDENTITY_NAME_COMMITMENT_TXID,
-    IDENTITY_REGISTRATION_TXID,
-    IDENTITY_UPDATE_TXID,
-    LOGIN_CONSENT_PROVISIONING_RESULT_STATE_PENDINGREQUIREDINFO,
-    LOGIN_CONSENT_PROVISIONING_RESULT_STATE_PENDINGAPPROVAL,
-    LOGIN_CONSENT_PROVISIONING_RESULT_STATE_COMPLETE,
-    LOGIN_CONSENT_PROVISIONING_RESULT_STATE_FAILED,
-    LOGIN_CONSENT_PROVISIONING_ERROR_KEY_NAMETAKEN,
-    LOGIN_CONSENT_PROVISIONING_ERROR_KEY_UNKNOWN,
-    LOGIN_CONSENT_PROVISIONING_ERROR_KEY_COMMIT_FAILED,
-    LOGIN_CONSENT_PROVISIONING_ERROR_KEY_CREATION_FAILED,
-    LOGIN_CONSENT_PROVISIONING_ERROR_KEY_TRANSFER_FAILED,
-    SIGNED_SESSION_OBJECT_DATA,
-    SIGNED_SESSION_OBJECT,
-    CURRENCY_ADDRESS,
-    DATA_TYPE_DEFINEDKEY,
-    IDENTITY_CREDENTIAL,
-    CredentialKey,
-    IDENTITY_CREDENTIAL_PLAINLOGIN,
-  ].map(key => key.vdxfid)
-);
+import {isKnownVdxfKey} from './knownVdxfKeys';
 
 const HEX = /^(?:[\da-f]{2})+$/i;
 
@@ -230,7 +75,7 @@ export const identityUpdateNamespaces = (api: any) => {
     request: GenericRequest,
     detail: IdentityUpdateRequestDetails,
     identityID: string
-  ): Promise<void> => {
+  ): Promise<Set<string>> => {
     if (!request.isSigned()) throw new Error('An identity update request must be signed.');
 
     const signer = request.signature!.identityID.toIAddress();
@@ -238,16 +83,19 @@ export const identityUpdateNamespaces = (api: any) => {
     let signerKeys: Map<string, string> | undefined;
     let appKeys: Map<string, string> | undefined;
     let needsGrant = false;
+    const resolved = new Set<string>();
 
     for (const key of new Set(detail.getContentMultiMapKeys())) {
       let nsid: string | undefined;
 
       if (key.includes('::')) {
         const named = namespaceOf(key);
-        if (KNOWN_KEYS.has(named.id)) continue;
+        resolved.add(named.id);
+        if (isKnownVdxfKey(named.id)) continue;
         nsid = named.nsid;
       } else {
-        if (KNOWN_KEYS.has(key)) continue;
+        resolved.add(key);
+        if (isKnownVdxfKey(key)) continue;
 
         signerKeys ??= await currentDeclarations(coin, signer);
         nsid = signerKeys.get(key);
@@ -271,6 +119,8 @@ export const identityUpdateNamespaces = (api: any) => {
     if (needsGrant) {
       await appAuthorizationChecks(api).assertDelegatorGrant(coin, request, identityID);
     }
+
+    return resolved;
   };
 
   return {assertNamespaceKeys};

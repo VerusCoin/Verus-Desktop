@@ -1,4 +1,3 @@
-import {EVALS} from 'verus-typescript-primitives';
 import {VerusdRpcInterface} from 'verusd-rpc-ts-client';
 
 import {route} from '../../../../utils/consentRoute';
@@ -32,7 +31,6 @@ import {
   SPENDABLE_KEY_CLAIM_FEE_SATS,
   subtractBalanceMap,
   sumUtxoBalances,
-  unpackUtxoOutput,
   utxoKey,
   validateLookupBinding,
 } from './spendableKeyHelpers';
@@ -155,15 +153,14 @@ const enrichIdentityResult = async (
   rpc: VerusdRpcInterface,
   systemName: string,
   identityResult: IdentityResult
-): Promise<IdentityResult> => {
-  const identity = getIdentityFromResult(identityResult);
-  const identityAddress = identity?.identityaddress;
+): Promise<IdentityResult | null> => {
+  const identityAddress = getIdentityFromResult(identityResult)?.identityaddress;
 
-  if (!identity || !identityAddress) return identityResult;
+  if (!identityAddress) return null;
 
   try {
-    const identityRes = await rpc.getIdentity(identityAddress);
-    const directResult = (unwrapRpc(identityRes) ?? {}) as IdentityResult;
+    const directResult = (unwrapRpc(await rpc.getIdentity(identityAddress)) ??
+      {}) as IdentityResult;
 
     validateLookupBinding(
       systemName,
@@ -173,19 +170,13 @@ const enrichIdentityResult = async (
     );
 
     return {
-      ...directResult,
       ...identityResult,
-      blockheight: identityResult.blockheight || directResult.blockheight,
-      friendlyname: identityResult.friendlyname || directResult.friendlyname,
-      fullyqualifiedname: identityResult.fullyqualifiedname || directResult.fullyqualifiedname,
-      status: identityResult.status || directResult.status,
-      identity: {...getIdentityFromResult(directResult), ...identity},
-      txid: identityResult.txid || directResult.txid,
-      vout: identityResult.vout == null ? directResult.vout : identityResult.vout,
+      ...directResult,
+      identity: getIdentityFromResult(directResult),
     };
   } catch (e) {
     console.warn(e instanceof Error ? e.message : e);
-    return identityResult;
+    return null;
   }
 };
 
@@ -244,12 +235,14 @@ export const getIdentityAuthorityIssues = async (
   return issues;
 };
 
-const enrichIdentityResults = (
+const enrichIdentityResults = async (
   rpc: VerusdRpcInterface,
   systemName: string,
   identityResults: IdentityResult[]
 ): Promise<IdentityResult[]> =>
-  Promise.all(identityResults.map(result => enrichIdentityResult(rpc, systemName, result)));
+  (
+    await Promise.all(identityResults.map(result => enrichIdentityResult(rpc, systemName, result)))
+  ).filter((result): result is IdentityResult => result != null);
 
 const getClaimableIdentities = (
   identityResults: IdentityResult[],
@@ -281,46 +274,6 @@ const getClaimableIdentities = (
       };
     });
 
-const getClaimableIdentitiesFromUtxos = async (
-  rpc: VerusdRpcInterface,
-  systemId: string,
-  systemName: string,
-  utxos: AddressUtxo[],
-  claimAddress: string
-): Promise<IdentityClaim[]> => {
-  const identityResults: IdentityResult[] = [];
-
-  for (const utxo of utxos) {
-    try {
-      const output = unpackUtxoOutput(systemId, utxo, true);
-
-      for (const entry of [output.master, ...(output.params || [])]) {
-        if (
-          entry?.eval === EVALS.EVAL_IDENTITY_PRIMARY &&
-          typeof entry.data?.toJson === 'function'
-        ) {
-          identityResults.push({
-            status: 'active',
-            txid: utxo.txid,
-            vout: utxo.outputIndex,
-            blockheight: utxo.height,
-            fullyqualifiedname: utxo.fullyqualifiedname || utxo.friendlyname,
-            identity: entry.data.toJson(),
-          });
-        }
-      }
-    } catch (e) {
-      console.warn(e instanceof Error ? e.message : e);
-    }
-  }
-
-  return getClaimableIdentities(
-    await enrichIdentityResults(rpc, systemName, identityResults),
-    claimAddress,
-    systemId
-  );
-};
-
 const mergeIdentityClaims = (...identityLists: IdentityClaim[][]): IdentityClaim[] => {
   const byAddress = new Map<string, IdentityClaim>();
 
@@ -343,19 +296,24 @@ const mergeIdentityClaims = (...identityLists: IdentityClaim[][]): IdentityClaim
 
 // getidentitieswithaddress needs -idindex=1, which Desktop doesn't start the daemon with, so only
 // this lookup falls back to the public API. It only learns the card's address.
+let localIdentityIndexMissing = false;
+
 const getIdentitiesWithPrimaryAddress = async (
   rpc: VerusdRpcInterface,
   identityLookupRpc: VerusdRpcInterface,
   address: string
 ): Promise<IdentityResult[]> => {
   const query = {address, unspent: true};
-  let res = await rpc.getIdentitiesWithAddress(query);
 
-  if (res.error?.message.includes('-idindex')) {
-    res = await identityLookupRpc.getIdentitiesWithAddress(query);
+  if (!localIdentityIndexMissing) {
+    const res = await rpc.getIdentitiesWithAddress(query);
+    if (!res.error?.message.includes('-idindex')) return normalizeIdentityResults(unwrapRpc(res));
+    localIdentityIndexMissing = true;
   }
 
-  return normalizeIdentityResults(unwrapRpc(res));
+  return normalizeIdentityResults(
+    unwrapRpc(await identityLookupRpc.getIdentitiesWithAddress(query))
+  );
 };
 
 const getIdentityTransferUtxos = async (
@@ -379,7 +337,8 @@ export const discoverSpendableKeyClaims = async (
   claimAddress: string,
   identityLookupRpc: VerusdRpcInterface = rpc,
   subtractDisplayFees = true,
-  expectedIdentities: string[] = []
+  expectedIdentities: string[] = [],
+  lookupIdentities = true
 ): Promise<{
   utxos: AddressUtxo[];
   currencies: CurrencyClaim[];
@@ -389,29 +348,24 @@ export const discoverSpendableKeyClaims = async (
   const utxosRes = await rpc.getAddressUtxos({addresses: [claimAddress], friendlynames: true});
   const observedUtxos = (unwrapRpc(utxosRes) ?? []) as AddressUtxo[];
   const spendableUtxos = observedUtxos.filter(utxo => isSpendableUtxo(systemId, utxo));
-  const identitiesFromUtxos = await getClaimableIdentitiesFromUtxos(
-    rpc,
-    systemId,
-    systemName,
-    observedUtxos,
-    claimAddress
-  );
   let identitiesFromRpc: IdentityClaim[] = [];
   let identityLookupError: string | null = null;
 
-  try {
-    identitiesFromRpc = getClaimableIdentities(
-      await enrichIdentityResults(
-        rpc,
-        systemName,
-        await getIdentitiesWithPrimaryAddress(rpc, identityLookupRpc, claimAddress)
-      ),
-      claimAddress,
-      systemId
-    );
-  } catch (e) {
-    identityLookupError = e instanceof Error ? e.message : String(e);
-    console.warn(identityLookupError);
+  if (lookupIdentities) {
+    try {
+      identitiesFromRpc = getClaimableIdentities(
+        await enrichIdentityResults(
+          rpc,
+          systemName,
+          await getIdentitiesWithPrimaryAddress(rpc, identityLookupRpc, claimAddress)
+        ),
+        claimAddress,
+        systemId
+      );
+    } catch (e) {
+      identityLookupError = e instanceof Error ? e.message : String(e);
+      console.warn(identityLookupError);
+    }
   }
 
   const identitiesFromExpected: IdentityClaim[] = [];
@@ -427,7 +381,7 @@ export const discoverSpendableKeyClaims = async (
   }
 
   const identities = await Promise.all(
-    mergeIdentityClaims(identitiesFromUtxos, identitiesFromRpc, identitiesFromExpected).map(
+    mergeIdentityClaims(identitiesFromRpc, identitiesFromExpected).map(
       async identity => ({
         ...identity,
         utxos: await getIdentityTransferUtxos(
@@ -596,12 +550,12 @@ export default (api: any) => {
       subtractDisplayFees,
       expectedIdentities
     );
-    const deltasRes = await rpc.getAddressDeltas({
-      addresses: [address],
-      friendlynames: true,
-      verbosity: 1,
-    });
-    const deltas = (unwrapRpc(deltasRes) ?? []) as AddressDelta[];
+    const holdsNothing = currencies.length === 0 && identities.length === 0;
+    const deltas = holdsNothing
+      ? ((unwrapRpc(
+          await rpc.getAddressDeltas({addresses: [address], friendlynames: true, verbosity: 1})
+        ) ?? []) as AddressDelta[])
+      : [];
     const mempool = unwrapRpc(await rpc.getAddressMempool({addresses: [address]})) ?? [];
     const identityClaims = await discoverGiftCardIdentityRedemptions(
       rpc,
@@ -610,10 +564,7 @@ export default (api: any) => {
       identities
     );
     // Mobile: a card that once received something and now holds nothing has been redeemed.
-    const redeemed =
-      currencies.length === 0 &&
-      identities.length === 0 &&
-      (deltas.length > 0 || identityClaims.length > 0);
+    const redeemed = holdsNothing && (deltas.length > 0 || identityClaims.length > 0);
 
     return {
       currencies: currencies.map(({currencyId, name, satoshis}) => ({

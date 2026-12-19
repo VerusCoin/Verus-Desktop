@@ -5,7 +5,7 @@ import {VerusdRpcInterface} from 'verusd-rpc-ts-client';
 import {primitives, VerusIdInterface} from 'verusid-ts-client';
 
 import {consentRoute, withPartialResults} from '../../../../utils/consentRoute';
-import {assertIndex, parseGenericRequestHex} from '../../../../utils/genericRequest';
+import {assertIndex} from '../../../../utils/genericRequest';
 
 import {getRootRpc, IdentityResult, isRAddress, satsToCoins, unwrapRpc} from '../daemonHelpers';
 import {CurrencyClaim, discoverSpendableKeyClaims} from './discoverSpendableKeyClaims';
@@ -14,7 +14,6 @@ import {
   AddressUtxo,
   assertGiftIdentitySupported,
   getIdentityFeeUtxos,
-  getIdentityLookupRpc,
   getNativeBalance,
   getSweepClaimFee,
   getUtxoNativeSatoshis,
@@ -931,6 +930,26 @@ const assertExpectedCurrencies = (
   }
 };
 
+const assertExpectedIdentities = (
+  identities: {identityAddress: string}[],
+  expectedIdentities: unknown
+): void => {
+  if (
+    !Array.isArray(expectedIdentities) ||
+    expectedIdentities.some(identity => typeof identity !== 'string')
+  ) {
+    throw new Error('The VerusIDs to claim are missing.');
+  }
+
+  const describe = (list: string[]) => JSON.stringify([...new Set(list)].sort());
+
+  if (describe(identities.map(identity => identity.identityAddress)) !== describe(expectedIdentities)) {
+    throw new Error(
+      'The VerusIDs on the gift card changed after they were shown. Open the request again to see them.'
+    );
+  }
+};
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default (api: any) => {
   // privateAddress: a z-address sets it on claimed IDs, null removes theirs, undefined keeps it.
@@ -940,7 +959,8 @@ export default (api: any) => {
     password: string | undefined,
     destinationAddress: string,
     privateAddress: string | null | undefined,
-    expectedCurrencies: ExpectedCurrency[]
+    expectedCurrencies: ExpectedCurrency[],
+    expectedIdentities: string[]
   ) => {
     if (!isRAddress(destinationAddress)) {
       throw new Error('The destination must be a transparent R-address.');
@@ -964,9 +984,13 @@ export default (api: any) => {
       ROOT_SYSTEM_ID,
       ROOT_SYSTEM_NAME,
       keys.pub,
-      getIdentityLookupRpc()
+      rpc,
+      true,
+      Array.isArray(expectedIdentities) ? expectedIdentities : [],
+      false
     );
     assertExpectedCurrencies(currencies, expectedCurrencies);
+    assertExpectedIdentities(identities, expectedIdentities);
     const transactions = await preflightSpendableKeyClaim({
       rpc,
       verusId,
@@ -1002,7 +1026,8 @@ export default (api: any) => {
     password: string | undefined,
     destinationAddress: string,
     privateAddress: string | null | undefined,
-    expectedCurrencies: ExpectedCurrency[]
+    expectedCurrencies: ExpectedCurrency[],
+    expectedIdentities: string[]
   ) =>
     (
       await planSpendableKeyClaim(
@@ -1011,7 +1036,8 @@ export default (api: any) => {
         password,
         destinationAddress,
         privateAddress,
-        expectedCurrencies
+        expectedCurrencies,
+        expectedIdentities
       )
     ).networkFee;
 
@@ -1022,6 +1048,7 @@ export default (api: any) => {
     destinationAddress: string,
     privateAddress: string | null | undefined,
     expectedCurrencies: ExpectedCurrency[],
+    expectedIdentities: string[],
     approvedNetworkFee: unknown
   ): Promise<{results: ClaimResult[]}> => {
     const {rpc, verusId, transactions, networkFee} = await planSpendableKeyClaim(
@@ -1030,7 +1057,8 @@ export default (api: any) => {
       password,
       destinationAddress,
       privateAddress,
-      expectedCurrencies
+      expectedCurrencies,
+      expectedIdentities
     );
 
     if (approvedNetworkFee !== networkFee.label) {
@@ -1044,14 +1072,23 @@ export default (api: any) => {
     api,
     '/native/verusid/generic/preview_spendable_key_claim',
     {subject: 'spendable key', encrypted: true},
-    ({request, detailIndex, password, destinationAddress, privateAddress, expectedCurrencies}) =>
+    ({
+      request,
+      detailIndex,
+      password,
+      destinationAddress,
+      privateAddress,
+      expectedCurrencies,
+      expectedIdentities,
+    }) =>
       api.native.verusid.generic.preview_spendable_key_claim(
-        parseGenericRequestHex(request),
+        api.loginConsentUi.keptRequestOf(request),
         detailIndex,
         password,
         destinationAddress,
         privateAddress,
-        expectedCurrencies
+        expectedCurrencies,
+        expectedIdentities
       )
   );
 
@@ -1066,16 +1103,18 @@ export default (api: any) => {
       destinationAddress,
       privateAddress,
       expectedCurrencies,
+      expectedIdentities,
       networkFee,
     }) =>
       withPartialResults(() =>
         api.native.verusid.generic.claim_spendable_key(
-          parseGenericRequestHex(request),
+          api.loginConsentUi.keptRequestOf(request),
           detailIndex,
           password,
           destinationAddress,
           privateAddress,
           expectedCurrencies,
+          expectedIdentities,
           networkFee
         )
       )

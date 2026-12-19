@@ -5,7 +5,6 @@ import {
   DATA_DESCRIPTOR_VDXF_KEY,
   DATA_TYPE_OBJECT_CREDENTIAL,
   GenericRequest,
-  IDENTITY_CREDENTIAL,
   IDENTITY_FLAG_REVOKED,
   IDENTITY_FLAG_TOKENIZED_CONTROL,
   toIAddress,
@@ -28,6 +27,7 @@ import {
   VerusIdInterface,
 } from 'verusid-ts-client';
 
+import {credentialBucketOf, isSealedDescriptor} from './credentials/credentialBucket';
 import {assertSignInConstraints} from './genericRequest';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -47,11 +47,6 @@ const NO_APPROVER =
 const MAX_APPROVAL_BUCKET_ENTRIES = 2048;
 
 export type AppAnswerers = 'any' | string[];
-
-interface SelfChannelKeys {
-  ivk: string;
-  extendedviewingkey: string;
-}
 
 interface NamedIdentity {
   fullyqualifiedname?: string;
@@ -194,17 +189,7 @@ export const appAuthorizationChecks = (api: any) => {
       .privateaddress;
     if (!zaddress) return [];
 
-    const keys: SelfChannelKeys = await api.native.z_get_encryption_address(coin, {
-      address: zaddress,
-      fromid: identityID,
-      toid: identityID,
-    });
-    const {vdxfid: outerKey} = await api.native.get_vdxf_id(
-      coin,
-      IDENTITY_CREDENTIAL.vdxfid,
-      {uint256: keys.ivk},
-      {redactLogs: true}
-    );
+    const {outerKey, extendedViewingKey} = await credentialBucketOf(api, coin, identityID, zaddress);
 
     const {revision} = await loadCurrentIdentityContent(source, user, outerKey);
     const stored = revision.identity.contentmultimap?.[outerKey];
@@ -218,13 +203,13 @@ export const appAuthorizationChecks = (api: any) => {
     const records: SourcedAppAuthorizationRecord[] = [];
     for (const entry of entries) {
       const descriptor = entry?.[DATA_DESCRIPTOR_VDXF_KEY.vdxfid];
-      if (descriptor == null) continue;
+      if (descriptor == null || !isSealedDescriptor(descriptor)) continue;
 
       try {
         const storedValue = VdxfUniValue.fromJson(entry as never).toBuffer();
         const decrypted = await api.native.decrypt_data(coin, {
           datadescriptor: descriptor,
-          evk: keys.extendedviewingkey,
+          evk: extendedViewingKey,
         });
         const credentials = (Array.isArray(decrypted) ? decrypted : []).map(value =>
           Credential.fromJson(value[DATA_TYPE_OBJECT_CREDENTIAL.vdxfid])

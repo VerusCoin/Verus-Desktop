@@ -1,4 +1,7 @@
-import {assertConsentCallerOnRootSystem} from './genericRequest';
+import {assertConsentCaller, assertRootSystem} from './genericRequest';
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const {ROOT_SYSTEM_NAME} = require('./constants/dev_options');
 
 interface RouteRequest {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -18,8 +21,7 @@ interface Claim {
 interface ConsentRouteOptions {
   subject: string;
   encrypted?: boolean;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  chainOf?: (body: any) => string;
+  chainKey?: string;
 }
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -52,15 +54,16 @@ export const consentRoute = (
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   api: any,
   url: string,
-  {subject, encrypted = false, chainOf = body => body.chainTicker}: ConsentRouteOptions,
+  {subject, encrypted = false, chainKey = 'chainTicker'}: ConsentRouteOptions,
   run: RouteHandler
 ): void =>
   route(
     api,
     url,
     (body, req) => {
-      assertConsentCallerOnRootSystem(req, chainOf(body), subject);
-      return run(body, req);
+      assertConsentCaller(req);
+      if (body?.[chainKey] != null) assertRootSystem(body[chainKey], subject);
+      return run({...body, [chainKey]: ROOT_SYSTEM_NAME}, req);
     },
     encrypted
   );

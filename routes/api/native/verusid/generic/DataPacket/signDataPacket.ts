@@ -12,20 +12,9 @@ import {
   assertWalletCanSign,
   parseGenericRequestHex,
 } from '../../../../utils/genericRequest';
+import {assertDataPacketIsForSigning} from '../../../../utils/requestRules';
 
-export const assertDataPacketIsForSigning = (details: DataPacketRequestDetails): void => {
-  const hasFlag = (flag: typeof details.flags) => details.flags.and(flag).eq(flag);
-
-  if (hasFlag(DataPacketRequestDetails.FLAG_FOR_TRANSMITTAL_TO_USER)) {
-    throw new Error('Data packet transmittal to the user is not supported.');
-  }
-  if (!hasFlag(DataPacketRequestDetails.FLAG_FOR_USERS_SIGNATURE)) {
-    throw new Error("Only data packet requests for the user's signature are supported.");
-  }
-  if (!Array.isArray(details.signableObjects) || details.signableObjects.length === 0) {
-    throw new Error('Data packet request must contain at least one signable object.');
-  }
-};
+export {assertDataPacketIsForSigning};
 
 /* getDataPacketDetails finds the data packet the request asks to sign. */
 export const getDataPacketDetails = (

@@ -1,14 +1,19 @@
 import {
   AuthenticationRequestOrdinalVDXFObject,
   GenericRequest,
+  nameAndParentAddrToIAddr,
   RecipientConstraint,
   UserDataRequestOrdinalVDXFObject,
 } from 'verus-typescript-primitives';
 import {
   hasAppAuthorizationRequest,
   requestsStorageIdentities,
-  validateAppAuthorizationRequest,
+  VerusIdInterface,
 } from 'verusid-ts-client';
+
+import {assertRequestDetails, canBeUnsigned} from './requestRules';
+
+export {assertSignInNotExpired} from './requestRules';
 
 // dev_options.ts uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -55,13 +60,36 @@ export const assertSupportedRequest = (request: GenericRequest): void => {
     throw new Error('Storage sign-ins are not supported by Verus Desktop yet.');
   }
 
-  if (hasAppAuthorizationRequest(request)) {
-    const {authorization} = validateAppAuthorizationRequest(request);
-    if (!authorization.flags.isZero()) {
-      throw new Error(
-        'Gifts, offered identities and shared storage are not supported by Verus Desktop yet.'
-      );
-    }
+  if (!request.isSigned() && !canBeUnsigned(request)) {
+    throw new Error('This type of request requires a signature');
+  }
+
+  if (!VerusIdInterface.validateUnsignedGenericRequest(request)) {
+    throw new Error('The detail structure within the request is not valid.');
+  }
+
+  assertRequestDetails(request);
+};
+
+export const requestSystemOf = (request: GenericRequest): string =>
+  request.isSigned() && request.signature != null
+    ? request.signature.systemID.toIAddress()
+    : nameAndParentAddrToIAddr(request.isTestnet() ? 'VRSCTEST' : 'VRSC');
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const chainTickerOf = async (api: any, systemId: string): Promise<string> => {
+  const currency = await api.native.get_currency(ROOT_SYSTEM_NAME, systemId);
+  if (typeof currency?.name !== 'string') {
+    throw new Error(`Verus Desktop cannot find the chain ${systemId}.`);
+  }
+  return currency.name.toUpperCase();
+};
+
+export const assertSameChain = (sent: unknown, chainTicker: string, subject: string): void => {
+  if (sent != null && sent !== chainTicker) {
+    throw new Error(
+      `This ${subject} is for ${chainTicker}, but the request window asked for ${String(sent)}.`
+    );
   }
 };
 
@@ -120,24 +148,6 @@ export const assertWalletCanSign = (identity: {canspendfor?: boolean} | null | u
   }
 };
 
-export const assertSignInNotExpired = (
-  request: GenericRequest,
-  nowSeconds: number = Math.floor(Date.now() / 1000)
-): void => {
-  if (hasAppAuthorizationRequest(request)) return;
-
-  for (const detail of request.details) {
-    if (
-      detail instanceof AuthenticationRequestOrdinalVDXFObject &&
-      detail.data.hasExpiryTime() &&
-      detail.data.expiryTime.bitLength() <= 53 &&
-      detail.data.expiryTime.toNumber() <= nowSeconds
-    ) {
-      throw new Error('Authentication request has expired.');
-    }
-  }
-};
-
 export const assertNamedSigner = (request: GenericRequest | undefined, identity: string): void => {
   const named = (request == null ? [] : namedSigners(request)).find(signer => signer !== identity);
   if (named != null) throw new Error(`This request must be answered by ${named}.`);
@@ -147,15 +157,6 @@ export const assertConsentCaller = (req: {api_header?: {app_id?: string}} | unde
   if (req?.api_header?.app_id !== 'VERUS_LOGIN_CONSENT_UI') {
     throw new Error('Only the login consent window can use this route.');
   }
-};
-
-export const assertConsentCallerOnRootSystem = (
-  req: {api_header?: {app_id?: string}} | undefined,
-  chainTicker: string,
-  subject: string
-): void => {
-  assertConsentCaller(req);
-  assertRootSystem(chainTicker, subject);
 };
 
 // An index from a window must be a whole number before it picks a detail or an item, so a string

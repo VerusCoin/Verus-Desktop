@@ -47,7 +47,7 @@ export default (api: any) => {
 
         if (verification.verified === true) {
           provisioning?.confirm();
-          api.loginConsentUi.confirmGenericRequestSignature(chainTicker, genericRequest);
+          api.loginConsentUi.confirmGenericRequestSignature(genericRequest);
         }
 
         return verification;

@@ -6,25 +6,13 @@ import {
 
 import {appAuthorizationChecks} from '../../../../utils/appAuthorization';
 import {consentRoute, withClaim} from '../../../../utils/consentRoute';
+import {assertSignInConstraints} from '../../../../utils/genericRequest';
+import {encryptionIndexOf} from '../../../../utils/requestRules';
 import {ZGetEncryptionAddressResult} from '../../../zgetencryptionaddress';
-
-// The daemon's encryption index limit (ZIP32_HARDENED_KEY_LIMIT - 1), the same check as Verus Mobile.
-const MAX_ENCRYPTION_INDEX = 2147483647;
 
 interface Identity {
   identity: {privateaddress?: string};
 }
-
-const checkedIndex = (
-  value: AppEncryptionRequestDetails['derivationNumber'],
-  name: string
-): number => {
-  // 31 bits holds every index up to MAX_ENCRYPTION_INDEX.
-  if (value == null || value.isNeg() || value.bitLength() > 31) {
-    throw new Error(`Invalid ${name}: expected a number from 0 to ${MAX_ENCRYPTION_INDEX}.`);
-  }
-  return value.toNumber();
-};
 
 interface AppEncryptionResult {
   incomingViewingKey: string;
@@ -50,9 +38,9 @@ export default (api: any) => {
     toID: string
   ): Promise<AppEncryptionResult> => {
     const nested = detail.hasSecondaryDerivationID();
-    const encryptionIndex = checkedIndex(detail.derivationNumber, 'derivation number');
+    const encryptionIndex = encryptionIndexOf(detail.derivationNumber, 'derivation number');
     const secondaryIndex = nested
-      ? checkedIndex(detail.secondaryDerivationNumber, 'secondary derivation number')
+      ? encryptionIndexOf(detail.secondaryDerivationNumber, 'secondary derivation number')
       : null;
     const returnSecret = detail.returnESK(detail.flags);
 
@@ -113,6 +101,10 @@ export default (api: any) => {
         async (claim: {request: GenericRequest}) => {
           const detail = AppEncryptionRequestDetails.fromJson(detailJSON);
           await appAuthorizationChecks(api).assertAppKeysUser(chainTicker, claim.request, fromID);
+          assertSignInConstraints(
+            claim.request,
+            (await api.native.get_identity(chainTicker, fromID))?.identity ?? {}
+          );
 
           if (!detail.hasEncryptResponseToAddress()) {
             throw new Error('App encryption requests must specify encryptResponseToAddress.');

@@ -1,7 +1,7 @@
 import {LoginConsentRequest, LoginConsentRequestInterface} from 'verus-typescript-primitives';
 
 import {route} from '../../../utils/consentRoute';
-import {assertConsentCaller} from '../../../utils/genericRequest';
+import {assertConsentCaller, assertSameChain} from '../../../utils/genericRequest';
 
 interface Verification {
   verified: boolean;
@@ -31,6 +31,8 @@ export default (api: any) => {
     '/native/verusid/login/verify_request',
     async ({chainTicker, request, capability}, req) => {
       assertConsentCaller(req);
+      const requestChain = await api.loginConsentUi.loginRequestChain(request);
+      assertSameChain(chainTicker, requestChain, 'sign-in');
       const provisioning =
         capability == null
           ? null
@@ -38,7 +40,7 @@ export default (api: any) => {
 
       try {
         const verification: Verification = await api.native.verusid.login.verify_request(
-          chainTicker,
+          requestChain,
           request
         );
 

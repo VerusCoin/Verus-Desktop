@@ -5,13 +5,13 @@ import {smarttxs} from '@bitgo/utxo-lib';
 import {entropyToMnemonic} from 'bip39';
 import {
   IDENTITY_FLAG_TOKENIZED_CONTROL,
-  SpendableKeyDetails,
   SpendableKeyDetailsOrdinalVDXFObject,
   toIAddress,
 } from 'verus-typescript-primitives';
 import {VerusdRpcInterface} from 'verusd-rpc-ts-client';
 
 import {VRPC_ENDPOINTS} from '../../../../utils/constants/urls';
+import {assertSpendableKeyFormat} from '../../../../utils/requestRules';
 
 import {getCurrencyValueSats, IdentityResult, unwrapRpc} from '../daemonHelpers';
 
@@ -41,7 +41,6 @@ const IV_LEN = 12;
 const TAG_LEN = 16;
 const KEY_LEN = 32;
 export const ENTROPY_LEN = 32;
-export const MAX_KDF_ITERS = 1000000;
 
 const pbkdf2Async = promisify(pbkdf2);
 export const randomBytesAsync = promisify(randomBytes);
@@ -100,15 +99,12 @@ export const spendableKeyDetailsOrdinalToMnemonic = async (
   detail: unknown,
   password?: string
 ): Promise<string> => {
-  if (
-    !(detail instanceof SpendableKeyDetailsOrdinalVDXFObject) ||
-    !detail.data.isValid() ||
-    !detail.data.isBIP39()
-  ) {
+  if (!(detail instanceof SpendableKeyDetailsOrdinalVDXFObject)) {
     throw new Error('Request does not contain valid spendable key details.');
   }
 
   const details = detail.data;
+  assertSpendableKeyFormat(details);
   let entropy = details.data;
 
   if (details.isEncrypted() || details.usesSaltedTaggedAes256Gcm()) {
@@ -116,21 +112,11 @@ export const spendableKeyDetailsOrdinalToMnemonic = async (
       throw new Error('This spendable key is encrypted. Enter the claim password.');
     }
 
-    if (
-      !details.usesSaltedTaggedAes256Gcm() ||
-      details.KDFIters.lten(0) ||
-      details.KDFIters.gtn(MAX_KDF_ITERS)
-    ) {
-      throw new Error('Request does not contain valid spendable key details.');
-    }
-
     try {
       entropy = await saltedDecrypt(password, details.data, details.KDFIters.toNumber());
     } catch {
       throw new Error('Unable to decrypt spendable key. Check the password and try again.');
     }
-  } else if (!details.encryptionFormat.eq(SpendableKeyDetails.ENCRYPTION_FORMAT_NONE)) {
-    throw new Error('Unsupported seed details encryption format.');
   }
 
   if (entropy.length !== ENTROPY_LEN) {

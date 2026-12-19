@@ -7,7 +7,6 @@ import {
   AppAuthorizationRequestOrdinalVDXFObject,
   AppEncryptionRequestDetails,
   AppEncryptionRequestOrdinalVDXFObject,
-  CREATE_WALLET_BACKUP_DETAILS_VDXF_ORDINAL,
   Credential,
   DataPacketRequestOrdinalVDXFObject,
   GENERIC_REQUEST_DEEPLINK_VDXF_KEY,
@@ -26,8 +25,6 @@ import {
   LoginConsentResponse,
   ProvisionIdentityDetailsOrdinalVDXFObject,
   ResponseURI,
-  SPENDABLE_KEY_DETAILS_VDXF_ORDINAL,
-  VERUSPAY_INVOICE_DETAILS_VDXF_ORDINAL,
   VerusPayInvoiceDetailsOrdinalVDXFObject,
 } from 'verus-typescript-primitives';
 import {hasAppAuthorizationRequest} from 'verusid-ts-client';
@@ -38,9 +35,11 @@ import {
   assertConsentCaller,
   assertNamedSigner,
   assertSupportedRequest,
+  chainTickerOf,
   parseGenericRequestHex,
   requestedCredentialKeys,
   requestHashOf,
+  requestSystemOf,
 } from '../../utils/genericRequest';
 import {assertResponseAnswersRequest} from '../../utils/genericResponseAnswers';
 import {
@@ -54,6 +53,7 @@ import {
   snapshotRequestRedirects,
 } from '../../utils/loginConsentSecurity';
 import {ReservedPluginTypes} from '../../utils/plugin/builtin';
+import {assertSupportedLoginRequest, canBeUnsigned} from '../../utils/requestRules';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {ROOT_SYSTEM_NAME} = require('../../utils/constants/dev_options');
@@ -66,11 +66,6 @@ const PROVISIONING_MAX_SUBMISSIONS = 8;
 const PROVISIONING_MAX_STATUS_REQUESTS = 32;
 const PROVISIONING_MAX_STATUS_URIS = 4;
 const PROVISIONING_STATUS_MIN_INTERVAL_MS = 1000;
-const UNSIGNED_DETAIL_TYPES = [
-  VERUSPAY_INVOICE_DETAILS_VDXF_ORDINAL,
-  SPENDABLE_KEY_DETAILS_VDXF_ORDINAL,
-  CREATE_WALLET_BACKUP_DETAILS_VDXF_ORDINAL,
-];
 const REQUEST_NOT_VERIFIED = 'Desktop has not verified the signature of this request.';
 
 interface RedirectInfo {
@@ -120,6 +115,7 @@ type DeeplinkSnapshot =
   | {
       version: 'v1';
       fingerprint: string;
+      systemId: string;
       credentialScope: string | null;
       redirects: readonly RequestRedirect[];
       signatureVerified: boolean;
@@ -127,6 +123,7 @@ type DeeplinkSnapshot =
   | {
       version: 'v2';
       fingerprint: string;
+      systemId: string;
       credentialScope: string | null;
       requestHash: string;
       boundDetails: readonly string[];
@@ -141,14 +138,12 @@ interface ProvisioningTarget {
   challengeId: string;
   webhookUri: string;
   signerId: string;
-  systemId: string;
 }
 
 interface ProvisioningSession {
   capability: Buffer;
   challengeId: string;
   signerId: string;
-  systemId: string;
   createdAt: number;
   webhookUri: string;
   requestVerified: boolean;
@@ -175,6 +170,8 @@ type DetailKind =
 
 interface PendingEntry {
   fingerprint: string;
+  systemId: string;
+  chainTicker?: string;
   requestHash?: string;
   responseSigned?: boolean;
   // v2: the response Desktop signed for this window, the only one it delivers.
@@ -205,12 +202,6 @@ interface LoginConsentUiDependencies {
   lookup?: any;
   now?: () => number;
 }
-
-const canBeUnsigned = (request: GenericRequest): boolean =>
-  !request.isSigned() &&
-  !request.hasAppOrDelegatorID() &&
-  request.details.length > 0 &&
-  request.details.every(detail => UNSIGNED_DETAIL_TYPES.some(type => detail.type.eq(type)));
 
 const snapshotResponseUris = (request: GenericRequest): readonly ResponseURIJson[] =>
   Object.freeze((request.responseURIs ?? []).map(uri => Object.freeze(uri.toJson())));
@@ -361,7 +352,6 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
       challengeId: loginRequest.challenge.challenge_id,
       webhookUri,
       signerId: loginRequest.signing_id,
-      systemId: loginRequest.system_id,
     };
   };
 
@@ -393,7 +383,6 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
       challengeId: request.requestID.toAddress(),
       webhookUri,
       signerId: request.signature.identityID.toIAddress(),
-      systemId: request.signature.systemID.toIAddress(),
     };
   };
 
@@ -679,12 +668,12 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
   api.loginConsentUi.provisioningSourceOf = (
     capability: unknown
   ): {signerId: string; systemId: string} => {
-    const {signerId, systemId} = findProvisioningEntry(capability, {
+    const {entry} = findProvisioningEntry(capability, {
       requireFocus: false,
       requireVisibility: false,
-    }).entry.provisioning;
+    });
 
-    return {signerId, systemId};
+    return {signerId: entry.provisioning.signerId, systemId: entry.systemId};
   };
 
   api.loginConsentUi.beginProvisioningStatusRequest = (capability: unknown, uri: unknown) => {
@@ -768,11 +757,29 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
   api.loginConsentUi.confirmLoginRequestSignature = (request: any): void =>
     markSignatureVerified(requestFingerprint(request));
 
-  api.loginConsentUi.confirmGenericRequestSignature = (
-    chainTicker: unknown,
-    request: GenericRequest
-  ): void => {
-    if (chainTicker === ROOT_SYSTEM_NAME) markSignatureVerified(genericRequestFingerprint(request));
+  api.loginConsentUi.confirmGenericRequestSignature = (request: GenericRequest): void =>
+    markSignatureVerified(genericRequestFingerprint(request));
+
+  api.loginConsentUi.keptRequestOf = (requestHex: unknown): GenericRequest => {
+    const fingerprint = genericRequestFingerprint(parseGenericRequestHex(requestHex));
+    const [match] = interactiveEntries(
+      entry => entry.fingerprint === fingerprint && entry.request != null
+    );
+    if (match == null) throw new Error('This is not the request this window is answering.');
+
+    return match[1].request as GenericRequest;
+  };
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  api.loginConsentUi.loginRequestChain = async (request: any): Promise<string> => {
+    const fingerprint = requestFingerprint(request);
+    const entry = [...pendingRequests.values()].find(
+      candidate => pendingEntryIsLive(candidate) && candidate.fingerprint === fingerprint
+    );
+    if (entry == null) throw new Error('This sign-in is not the request this window is answering.');
+    entry.chainTicker ??= await chainTickerOf(api, entry.systemId);
+
+    return entry.chainTicker;
   };
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1191,9 +1198,13 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     }
 
     if (deeplink.id === LOGIN_CONSENT_REQUEST_VDXF_KEY.vdxfid) {
+      const loginRequest = new LoginConsentRequest(deeplink.data);
+      assertSupportedLoginRequest(loginRequest);
+
       return Object.freeze({
         version: 'v1',
         fingerprint: requestFingerprint(deeplink.data),
+        systemId: loginRequest.system_id,
         credentialScope:
           typeof deeplink.data?.signing_id === 'string' ? deeplink.data.signing_id : null,
         redirects: snapshotRequestRedirects(deeplink.data),
@@ -1208,6 +1219,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
       return Object.freeze({
         version: 'v2',
         fingerprint: genericRequestFingerprint(request),
+        systemId: requestSystemOf(request),
         // Same scope the consent client uses: the app on whose behalf, else the signer.
         credentialScope: request.appOrDelegatorID
           ? request.appOrDelegatorID.toIAddress()
@@ -1238,7 +1250,6 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
         capability: randomBytes(PROVISIONING_CAPABILITY_BYTES),
         challengeId: target.challengeId,
         signerId: target.signerId,
-        systemId: target.systemId,
         createdAt: now(),
         webhookUri: target.webhookUri,
         requestVerified: false,
@@ -1430,6 +1441,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
             // requestHash for a generic response to match.
             pendingEntry = {
               fingerprint: snapshot.fingerprint,
+              systemId: snapshot.systemId,
               requestHash: snapshot.version === 'v2' ? snapshot.requestHash : undefined,
               credentialScope: snapshot.credentialScope,
               boundDetails: snapshot.version === 'v2' ? [...snapshot.boundDetails] : [],
@@ -1459,6 +1471,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
                 provisioning_capability:
                   provisioning == null ? null : provisioning.capability.toString('hex'),
                 provisioning_error: provisioningError,
+                request_system_id: snapshot.systemId,
               },
               'VERUS_LOGIN_CONSENT_REQUEST'
             );

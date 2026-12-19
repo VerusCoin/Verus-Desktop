@@ -166,7 +166,6 @@ api = require('./api/native/coinSupply.js')(api);
 api = require('./api/native/blockSubsidy.js')(api);
 api = require('./api/native/shieldcoinbase.js')(api);
 api = require('./api/native/verusid/verusid.js')(api);
-api = require('./api/native/verusid/generic/UserData/getCredentials.js').default(api);
 api = require('./api/native/makeoffer')(api);
 api = require('./api/native/getoffers')(api);
 api = require('./api/native/closeoffers')(api);

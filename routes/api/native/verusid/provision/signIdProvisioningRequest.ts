@@ -6,7 +6,7 @@ import {
 } from 'verus-typescript-primitives';
 
 import {route} from '../../../utils/consentRoute';
-import {assertConsentCaller} from '../../../utils/genericRequest';
+import {assertConsentCaller, assertSameChain, chainTickerOf} from '../../../utils/genericRequest';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default (api: any) => {
@@ -35,11 +35,14 @@ export default (api: any) => {
     '/native/verusid/provision/sign_id_provisioning_request',
     async ({chainTicker, request, raddress, capability}, req) => {
       assertConsentCaller(req);
+      const {systemId} = api.loginConsentUi.provisioningSourceOf(capability);
+      const requestChain = await chainTickerOf(api, systemId);
+      assertSameChain(chainTicker, requestChain, 'provisioning request');
       const signing = api.loginConsentUi.beginProvisioningSigning(capability, request, raddress);
 
       try {
         const signedRequest = await api.native.verusid.provision.sign_id_provisioning_request(
-          chainTicker,
+          requestChain,
           request,
           raddress
         );

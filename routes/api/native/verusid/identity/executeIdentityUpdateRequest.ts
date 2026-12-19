@@ -1,9 +1,4 @@
 import {
-  AuthorizationCredential,
-  AuthorizationStorageBindingCredential,
-  Credential,
-  DATA_TYPE_OBJECT_CREDENTIAL,
-  FqnVdxfUniValue,
   GenericRequest,
   IDENTITY_CREDENTIAL,
   IDENTITY_FLAG_ACTIVECURRENCY,
@@ -15,10 +10,14 @@ import {MIN_IDENTITY_UPDATE_EXPIRY_DELTA} from 'verusid-ts-client';
 
 import {appAuthorizationChecks} from '../../../utils/appAuthorization';
 import {consentRoute, withClaim} from '../../../utils/consentRoute';
+import {credentialBucketOf} from '../../../utils/credentials/credentialBucket';
+import {
+  assertNoAppAuthorizationCredentials,
+  assertNoDirectBucketUpdates,
+} from '../../../utils/credentials/credentialBucketPolicy';
 import {encryptCredentialsInContentMultiMap} from '../../../utils/credentials/encryptCredentials';
 import {assertRootSystem, assertWalletCanSign} from '../../../utils/genericRequest';
 import {identityUpdateNamespaces} from '../../../utils/identityUpdateNamespaces';
-import {ZGetEncryptionAddressArgs, ZGetEncryptionAddressResult} from '../../zgetencryptionaddress';
 import {identityUpdateFeeSats, summarizeNetworkFees} from '../generic/networkFees';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -27,29 +26,13 @@ const {assertValidSignatureRule} = require('../../identityUpdatePolicy');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {IS_TESTNET, ROOT_SYSTEM_ID} = require('../../../utils/constants/dev_options');
 
-const APPROVAL_RECORD_KEYS = [
-  AuthorizationCredential.CREDENTIAL_KEY,
-  AuthorizationStorageBindingCredential.CREDENTIAL_KEY,
-];
-
-const holdsApprovalRecords = (detail: IdentityUpdateRequestDetails): boolean =>
-  (detail.identity?.contentMultiMap?.kvContent.getByAddress(IDENTITY_CREDENTIAL.vdxfid) ?? []).some(
-    value =>
-      value instanceof FqnVdxfUniValue &&
-      Array.from(value.entries()).some(
-        ([key, item]) =>
-          key.toAddress() === DATA_TYPE_OBJECT_CREDENTIAL.vdxfid &&
-          item instanceof Credential &&
-          APPROVAL_RECORD_KEYS.includes(item.credentialKey)
-      )
-  );
-
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 module.exports = (api: any) => {
   const prepareIdentityUpdate = async (
     coin: string,
     detail: IdentityUpdateRequestDetails,
-    approvalRecords = false
+    approvalRecords = false,
+    request?: GenericRequest
   ): Promise<object> => {
     assertRootSystem(coin, 'identity update');
 
@@ -115,11 +98,14 @@ module.exports = (api: any) => {
       throw new Error('Encrypted credentials in signDataMap are not supported.');
     }
 
-    if (!approvalRecords && holdsApprovalRecords(detail)) {
-      throw new Error(
-        'App approvals and storage-management records require the dedicated app authorization review.'
-      );
-    }
+    if (!approvalRecords) assertNoAppAuthorizationCredentials(detail);
+
+    const namedKeys =
+      request == null
+        ? new Set<string>()
+        : await identityUpdateNamespaces(api).assertNamespaceKeys(coin, request, detail, address);
+
+    await assertNoDirectBucketUpdates(api, coin, detail, identity.identity, namedKeys);
 
     assertWalletCanSign(identity);
 
@@ -132,23 +118,12 @@ module.exports = (api: any) => {
         throw new Error(`No z-address found for identity ${address}.`);
       }
 
-      const args: ZGetEncryptionAddressArgs = {
-        address: zaddress,
-        fromid: address,
-        toid: address,
-      };
-
-      // Generate the viewing key and encryption address to encrypt the credentials.
-      const encryptionAddressInfo: ZGetEncryptionAddressResult =
-        await api.native.z_get_encryption_address(coin, args);
-
       await encryptCredentialsInContentMultiMap(
         api,
         coin,
         address,
         contentmultimap,
-        encryptionAddressInfo.ivk,
-        encryptionAddressInfo.address
+        await credentialBucketOf(api, coin, address, zaddress)
       );
     }
 
@@ -172,9 +147,10 @@ module.exports = (api: any) => {
   api.native.verusid.identity.preview_identity_update_request = async (
     coin: string,
     detail: IdentityUpdateRequestDetails,
-    approvalRecords = false
+    approvalRecords = false,
+    request?: GenericRequest
   ) => {
-    const jsonidentity = await prepareIdentityUpdate(coin, detail, approvalRecords);
+    const jsonidentity = await prepareIdentityUpdate(coin, detail, approvalRecords, request);
 
     return (await identityUpdateNetworkFee(coin, jsonidentity)).summary;
   };
@@ -183,9 +159,10 @@ module.exports = (api: any) => {
     coin: string,
     detail: IdentityUpdateRequestDetails,
     approvedNetworkFee: unknown,
-    approvalRecords = false
+    approvalRecords = false,
+    request?: GenericRequest
   ) => {
-    const jsonidentity = await prepareIdentityUpdate(coin, detail, approvalRecords);
+    const jsonidentity = await prepareIdentityUpdate(coin, detail, approvalRecords, request);
     const {summary, feeOffer} = await identityUpdateNetworkFee(coin, jsonidentity);
 
     if (approvedNetworkFee !== summary.label) {
@@ -210,13 +187,16 @@ module.exports = (api: any) => {
     '/native/verusid/identity/preview_identity_update_request',
     {subject: 'identity update'},
     ({chainTicker, detailJSON}) => {
-      if (!api.loginConsentUi.hasPendingDetail('identity-update', detailJSON)) {
+      const request = api.loginConsentUi.pendingRequestOf('identity-update', detailJSON);
+      if (request == null) {
         throw new Error('This request detail is not part of the focused login-consent request');
       }
 
       return api.native.verusid.identity.preview_identity_update_request(
         chainTicker,
-        IdentityUpdateRequestDetails.fromJson(detailJSON)
+        IdentityUpdateRequestDetails.fromJson(detailJSON),
+        false,
+        request
       );
     }
   );
@@ -233,16 +213,12 @@ module.exports = (api: any) => {
         () => api.loginConsentUi.beginCallerDetail(req, 'identity-update', detailJSON, identity),
         async (claim: {request: GenericRequest}) => {
           await appAuthorizationChecks(api).assertMayAnswer(chainTicker, claim.request, identity);
-          await identityUpdateNamespaces(api).assertNamespaceKeys(
-            chainTicker,
-            claim.request,
-            detail,
-            identity
-          );
           return api.native.verusid.identity.execute_identity_update_request(
             chainTicker,
             detail,
-            networkFee
+            networkFee,
+            false,
+            claim.request
           );
         },
         (result: {txid: string}) => result.txid

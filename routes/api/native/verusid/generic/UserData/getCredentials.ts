@@ -3,17 +3,12 @@ import {
   DATA_DESCRIPTOR_VDXF_KEY,
   DATA_TYPE_OBJECT_CREDENTIAL,
   fromBase58Check,
-  IDENTITY_CREDENTIAL,
   IdentityDefinition,
 } from 'verus-typescript-primitives';
 
 import {appAuthorizationChecks} from '../../../../utils/appAuthorization';
 import {consentRoute} from '../../../../utils/consentRoute';
-import {ZGetEncryptionAddressResult} from '../../../zgetencryptionaddress';
-
-interface VdxfIdResult {
-  vdxfid: string;
-}
+import {credentialBucketOf, isSealedDescriptor} from '../../../../utils/credentials/credentialBucket';
 
 interface Identity {
   identity: IdentityDefinition & {privateaddress?: string};
@@ -44,31 +39,12 @@ export default (api: any) => {
       throw new Error(`No z-address found for identity ${address}`);
     }
 
-    // Generate the viewing key to decrypt the credentials.
-    const keys: ZGetEncryptionAddressResult = await api.native.z_get_encryption_address(coin, {
-      address: zaddress,
-      fromid: address,
-      toid: address,
-    });
-
-    const evk = keys.extendedviewingkey;
-    const ivk = keys.ivk;
-
-    // Generate the credential key using the ivk.
-    const credentialKeyResult: VdxfIdResult = await api.native.get_vdxf_id(
+    const {outerKey: credentialKey, extendedViewingKey: evk} = await credentialBucketOf(
+      api,
       coin,
-      IDENTITY_CREDENTIAL.vdxfid,
-      {
-        uint256: ivk,
-      },
-      {redactLogs: true}
+      address,
+      zaddress
     );
-
-    if (!credentialKeyResult.vdxfid) {
-      throw new Error('Failed to generate credential key');
-    }
-
-    const credentialKey = credentialKeyResult.vdxfid;
 
     const identityContent: Identity = await api.native.get_identity_content(coin, address, {
       vdxfkey: credentialKey,
@@ -91,7 +67,7 @@ export default (api: any) => {
         : [entry];
 
       for (const singleEntry of entriesToProcess) {
-        if (singleEntry[DATA_DESCRIPTOR_VDXF_KEY.vdxfid]) {
+        if (isSealedDescriptor(singleEntry[DATA_DESCRIPTOR_VDXF_KEY.vdxfid])) {
           const dataDescriptor = singleEntry[DATA_DESCRIPTOR_VDXF_KEY.vdxfid];
 
           try {
@@ -208,7 +184,7 @@ export default (api: any) => {
   consentRoute(
     api,
     '/native/get_credentials_by_scope',
-    {subject: 'saved logins request', encrypted: true, chainOf: body => body.coin},
+    {subject: 'saved logins request', encrypted: true, chainKey: 'coin'},
     async ({coin, address, scope}) => {
       if (!api.loginConsentUi.hasPendingCredentialScope(scope)) {
         throw new Error('No focused login-consent request is pending for this scope');

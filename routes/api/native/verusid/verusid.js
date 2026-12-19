@@ -31,6 +31,7 @@ module.exports = api => {
   require('./generic/Invoice/payVerusPayInvoice').default(api);
   require('./generic/DataPacket/signDataPacket').default(api);
   require('./generic/AppAuthorization/appAuthorization').default(api);
+  require('./generic/UserData/getCredentials').default(api);
 
   return api;
 };

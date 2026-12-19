@@ -4,10 +4,7 @@ import {
 } from 'verus-typescript-primitives';
 
 import {route} from '../../../utils/consentRoute';
-import {assertConsentCaller} from '../../../utils/genericRequest';
-
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const {ROOT_SYSTEM_NAME} = require('../../../utils/constants/dev_options');
+import {assertConsentCaller, chainTickerOf} from '../../../utils/genericRequest';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default (api: any) => {
@@ -37,11 +34,10 @@ export default (api: any) => {
         throw new Error('Provisioning response signer does not match the requested provider.');
       }
 
-      const chainTicker = (
-        await api.native.get_currency(ROOT_SYSTEM_NAME, systemId)
-      ).name.toUpperCase();
-
-      return api.native.verusid.provision.verify_id_provisioning_response(response, chainTicker);
+      return api.native.verusid.provision.verify_id_provisioning_response(
+        response,
+        await chainTickerOf(api, systemId)
+      );
     }
   );
 

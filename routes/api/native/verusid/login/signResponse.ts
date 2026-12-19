@@ -6,7 +6,11 @@ import {
 } from 'verus-typescript-primitives';
 
 import {route, withClaim} from '../../../utils/consentRoute';
-import {assertConsentCaller, assertWalletCanSign} from '../../../utils/genericRequest';
+import {
+  assertConsentCaller,
+  assertSameChain,
+  assertWalletCanSign,
+} from '../../../utils/genericRequest';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default (api: any) => {
@@ -40,12 +44,16 @@ export default (api: any) => {
     return {response: loginResponse};
   };
 
-  route(api, '/native/verusid/login/sign_response', ({chainTicker, response}, req) => {
+  route(api, '/native/verusid/login/sign_response', async ({chainTicker, response}, req) => {
     assertConsentCaller(req);
+    const requestChain = await api.loginConsentUi.loginRequestChain(
+      new LoginConsentResponse(response).decision.request
+    );
+    assertSameChain(chainTicker, requestChain, 'sign-in');
 
     return withClaim(
       () => api.loginConsentUi.beginPendingResponse(response),
-      () => api.native.verusid.login.sign_response(chainTicker, response),
+      () => api.native.verusid.login.sign_response(requestChain, response),
       () => undefined
     );
   });
