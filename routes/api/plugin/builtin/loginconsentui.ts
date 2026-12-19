@@ -53,7 +53,11 @@ import {
   snapshotRequestRedirects,
 } from '../../utils/loginConsentSecurity';
 import {ReservedPluginTypes} from '../../utils/plugin/builtin';
-import {assertSupportedLoginRequest, canBeUnsigned} from '../../utils/requestRules';
+import {
+  assertSignInNotExpired,
+  assertSupportedLoginRequest,
+  canBeUnsigned,
+} from '../../utils/requestRules';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {ROOT_SYSTEM_NAME} = require('../../utils/constants/dev_options');
@@ -1400,6 +1404,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
                 }
                 const uris = bindResponseUrisToRequest(data.uris, snapshot.responseUris);
                 await assertMayRelease(snapshot.request, data.response);
+                if (uris.length) assertSignInNotExpired(snapshot.request);
                 await api.loginConsentUi.respond(data.response, uris);
               } else if (snapshot.version === 'v2') {
                 // A v2 request with nothing to answer (a gift card claim, an invoice) ends without

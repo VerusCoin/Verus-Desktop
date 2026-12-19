@@ -1,15 +1,12 @@
 import {
   AppEncryptionRequestOrdinalVDXFObject,
   AuthenticationRequestOrdinalVDXFObject,
-  Credential,
-  DATA_DESCRIPTOR_VDXF_KEY,
-  DATA_TYPE_OBJECT_CREDENTIAL,
+  AuthorizationCredential,
   GenericRequest,
   IDENTITY_FLAG_REVOKED,
   IDENTITY_FLAG_TOKENIZED_CONTROL,
   toIAddress,
   UnsupportedDelegatorProfileError,
-  VdxfUniValue,
 } from 'verus-typescript-primitives';
 import {
   assertAppDelegatorProfileSupportedV1,
@@ -27,7 +24,14 @@ import {
   VerusIdInterface,
 } from 'verusid-ts-client';
 
-import {credentialBucketOf, isSealedDescriptor} from './credentials/credentialBucket';
+import {credentialBucketOf} from './credentials/credentialBucket';
+import {
+  assertAuthorizationCredentialsComplete,
+  decryptAuthorizationCredentialValue,
+  MAX_CREDENTIAL_BUCKET_BYTES,
+  MAX_CREDENTIAL_BUCKET_ENTRIES,
+  storedBytesOf,
+} from './credentials/sealedCredentials';
 import {assertSignInConstraints} from './genericRequest';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -44,7 +48,6 @@ const NO_SELECTED_USER =
   'Select the authorizing user identity before executing a delegated app request.';
 const NO_APPROVER =
   'No identity in this wallet can approve this app. It needs an identity whose signing keys are all in this wallet.';
-const MAX_APPROVAL_BUCKET_ENTRIES = 2048;
 
 export type AppAnswerers = 'any' | string[];
 
@@ -179,58 +182,117 @@ export const appAuthorizationChecks = (api: any) => {
     return user;
   };
 
-  const approvalRecordsOf = async (
-    coin: string,
-    identityID: string
-  ): Promise<SourcedAppAuthorizationRecord[]> => {
+  const approvalViewOf = async (coin: string, identityID: string) => {
     const {source} = chainOf();
     const user = {identityID, systemID: ROOT_SYSTEM_ID};
     const zaddress = ((await revisionOf(identityID)).identity as {privateaddress?: string})
       .privateaddress;
-    if (!zaddress) return [];
+    if (!zaddress) {
+      throw new Error(
+        'Identity must have a z-address (private address) to store encrypted credentials.'
+      );
+    }
 
     const {outerKey, extendedViewingKey} = await credentialBucketOf(api, coin, identityID, zaddress);
 
     const {revision} = await loadCurrentIdentityContent(source, user, outerKey);
     const stored = revision.identity.contentmultimap?.[outerKey];
-    const entries = (stored == null ? [] : Array.isArray(stored) ? stored : [stored]) as Array<
-      Record<string, unknown>
-    >;
-    if (entries.length > MAX_APPROVAL_BUCKET_ENTRIES) {
+    const entries = stored == null ? [] : Array.isArray(stored) ? stored : [stored];
+    if (entries.length > MAX_CREDENTIAL_BUCKET_ENTRIES) {
       throw new Error('The encrypted credential bucket exceeds this wallet’s supported entry count.');
     }
 
-    const records: SourcedAppAuthorizationRecord[] = [];
+    const unreadable: string[] = [];
+    const members: Buffer[] = [];
+    let size = 0;
+
     for (const entry of entries) {
-      const descriptor = entry?.[DATA_DESCRIPTOR_VDXF_KEY.vdxfid];
-      if (descriptor == null || !isSealedDescriptor(descriptor)) continue;
+      let bytes: Buffer;
+      try {
+        bytes = storedBytesOf(entry);
+      } catch (e) {
+        unreadable.push(e instanceof Error ? e.message : String(e));
+        continue;
+      }
+
+      size += bytes.length;
+      if (size > MAX_CREDENTIAL_BUCKET_BYTES) {
+        throw new Error('The encrypted credential bucket exceeds this wallet’s supported size.');
+      }
+      members.push(bytes);
+    }
+
+    const decrypted = new Map<string, Buffer[]>();
+    for (const storedValue of members) {
+      const hex = storedValue.toString('hex');
+      if (decrypted.has(hex)) continue;
 
       try {
-        const storedValue = VdxfUniValue.fromJson(entry as never).toBuffer();
-        const decrypted = await api.native.decrypt_data(coin, {
-          datadescriptor: descriptor,
-          evk: extendedViewingKey,
-        });
-        const credentials = (Array.isArray(decrypted) ? decrypted : []).map(value =>
-          Credential.fromJson(value[DATA_TYPE_OBJECT_CREDENTIAL.vdxfid])
+        const credentials = await decryptAuthorizationCredentialValue(
+          api,
+          coin,
+          storedValue,
+          extendedViewingKey
         );
-
-        records.push(
-          ...decodeAppAuthorizationRecords(
-            credentials.map(credential => ({
-              credential,
-              source: {...user, outerKey, storedValue},
-            }))
-          )
-        );
+        decrypted.set(hex, credentials.map(credential => credential.toBuffer()));
       } catch (e) {
-        throw new Error(
-          `A stored app record on ${identityID} could not be read. ${e instanceof Error ? e.message : String(e)}`
+        unreadable.push(
+          (e instanceof Error && e.message) || 'The stored value could not be decrypted.'
         );
       }
     }
 
+    const records: SourcedAppAuthorizationRecord[] = [];
+    for (const [hex, credentials] of decrypted) {
+      try {
+        records.push(
+          ...decodeAppAuthorizationRecords(
+            credentials.map(credential => ({
+              credential,
+              source: {...user, outerKey, storedValue: Buffer.from(hex, 'hex')},
+            }))
+          )
+        );
+      } catch (e) {
+        unreadable.push((e instanceof Error && e.message) || 'The stored record is malformed.');
+      }
+    }
+
+    return {outerKey, records, unreadable};
+  };
+
+  const approvalRecordsOf = async (
+    coin: string,
+    identityID: string
+  ): Promise<SourcedAppAuthorizationRecord[]> => {
+    const {records, unreadable} = await approvalViewOf(coin, identityID);
+    assertAuthorizationCredentialsComplete(identityID, unreadable);
+
     return records;
+  };
+
+  const connectionsOf = async (coin: string, identityID: string) => {
+    const {source} = chainOf();
+    const {records, unreadable} = await approvalViewOf(coin, identityID);
+    const grants = await Promise.all(
+      records
+        .filter(
+          (entry): entry is SourcedAppAuthorizationRecord<AuthorizationCredential> =>
+            entry.record instanceof AuthorizationCredential
+        )
+        .map(async entry => {
+          try {
+            return {
+              entry,
+              identities: await resolveAppAuthorizationIdentities(source, entry.record, source),
+            };
+          } catch {
+            return {entry, identities: null};
+          }
+        })
+    );
+
+    return {grants, unreadable};
   };
 
   const currentApproval = async (coin: string, request: GenericRequest, identityID: string) => {
@@ -376,5 +438,6 @@ export const appAuthorizationChecks = (api: any) => {
       assertMayAnswer(coin, request, identityID, true),
     assertAppKeysUser,
     assertDelegatorGrant,
+    connectionsOf,
   };
 };

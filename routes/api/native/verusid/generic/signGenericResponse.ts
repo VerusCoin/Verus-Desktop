@@ -85,10 +85,10 @@ export default (api: any) => {
             const identity = await api.native.get_identity(chainTicker, signer);
 
             assertWalletCanSign(identity);
-            assertSignInNotExpired(claim.request);
             await appAuthorizationChecks(api).assertMayAnswer(chainTicker, claim.request, signer);
             assertSignInConstraints(claim.request, identity?.identity ?? {});
             await encryptResponseDetails(chainTicker, claim.request, genericResponse);
+            assertSignInNotExpired(claim.request);
           }
 
           const signedResponse = await api.native.verusid.generic.sign_response(

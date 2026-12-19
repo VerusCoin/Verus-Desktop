@@ -2,9 +2,8 @@ import {
   AppAuthorizationRequestOrdinalVDXFObject,
   AppEncryptionRequestDetails,
   AppEncryptionRequestOrdinalVDXFObject,
+  AuthenticationRequestDetails,
   AuthenticationRequestOrdinalVDXFObject,
-  CREATE_WALLET_BACKUP_DETAILS_VDXF_ORDINAL,
-  CreateWalletBackupDetailsOrdinalVDXFObject,
   DataDescriptor,
   DataPacketRequestDetails,
   DataPacketRequestOrdinalVDXFObject,
@@ -12,7 +11,6 @@ import {
   GenericRequest,
   I_ADDR_VERSION,
   IDENTITY_CREDENTIAL,
-  IDENTITY_CREDENTIAL_PLAINLOGIN,
   IDENTITY_VIEW,
   IdentityUpdateRequestOrdinalVDXFObject,
   LoginConsentRequest,
@@ -27,7 +25,7 @@ import {
   VERUSPAY_INVOICE_DETAILS_VDXF_ORDINAL,
   VerusPayInvoiceDetailsOrdinalVDXFObject,
 } from 'verus-typescript-primitives';
-import {hasAppAuthorizationRequest, validateAppAuthorizationRequest} from 'verusid-ts-client';
+import {validateAppAuthorizationRequest} from 'verusid-ts-client';
 
 import {assertNoAppAuthorizationCredentials} from './credentials/credentialBucketPolicy';
 
@@ -36,13 +34,10 @@ export const MAX_KDF_ITERS = 1000000;
 const MAX_ENCRYPTION_INDEX = 2147483647;
 const MAX_APP_AUTHORIZATION_REQUEST_BYTES = 64 * 1024;
 const MAX_APP_AUTHORIZATION_GIFT_BYTES = 32 * 1024;
-const SEED_ENTROPY_BYTES = 32;
 const LOGIN_SCOPES = [IDENTITY_VIEW.vdxfid];
-const LOGIN_CREDENTIALS = [IDENTITY_CREDENTIAL_PLAINLOGIN.vdxfid];
 const UNSIGNED_DETAIL_TYPES = [
   VERUSPAY_INVOICE_DETAILS_VDXF_ORDINAL,
   SPENDABLE_KEY_DETAILS_VDXF_ORDINAL,
-  CREATE_WALLET_BACKUP_DETAILS_VDXF_ORDINAL,
 ];
 const RECIPIENT_CONSTRAINT_TYPES = [
   RecipientConstraint.REQUIRED_ID,
@@ -114,8 +109,21 @@ export const assertSpendableKeyFormat = (details: SpendableKeyDetails): void => 
     }
   } else if (!details.encryptionFormat.eq(SpendableKeyDetails.ENCRYPTION_FORMAT_NONE)) {
     throw new Error('Unsupported seed details encryption format.');
-  } else if (details.data.length !== SEED_ENTROPY_BYTES) {
-    throw new Error('Seed details must contain 32 bytes of BIP39 entropy.');
+  }
+};
+
+export const assertAuthenticationRequestNotExpired = (
+  details: AuthenticationRequestDetails | undefined,
+  nowSeconds: number = Math.floor(Date.now() / 1000)
+): void => {
+  if (details == null || !details.hasExpiryTime()) return;
+
+  if (details.expiryTime == null || !Number.isSafeInteger(nowSeconds) || nowSeconds < 0) {
+    throw new Error('Invalid authentication request expiry time.');
+  }
+
+  if (details.expiryTime.bitLength() <= 53 && details.expiryTime.toNumber() <= nowSeconds) {
+    throw new Error('Authentication request has expired.');
   }
 };
 
@@ -123,25 +131,20 @@ export const assertSignInNotExpired = (
   request: GenericRequest,
   nowSeconds: number = Math.floor(Date.now() / 1000)
 ): void => {
-  if (hasAppAuthorizationRequest(request)) return;
-
   for (const detail of request.details) {
-    if (
-      detail instanceof AuthenticationRequestOrdinalVDXFObject &&
-      detail.data.hasExpiryTime() &&
-      detail.data.expiryTime.bitLength() <= 53 &&
-      detail.data.expiryTime.toNumber() <= nowSeconds
-    ) {
-      throw new Error('Authentication request has expired.');
+    if (detail instanceof AuthenticationRequestOrdinalVDXFObject) {
+      assertAuthenticationRequestNotExpired(detail.data, nowSeconds);
     }
   }
 };
 
-const assertAuthenticationDetail: DetailRule = (detail, request) => {
-  if (!(detail as AuthenticationRequestOrdinalVDXFObject).data?.isValid()) {
+const assertAuthenticationDetail: DetailRule = detail => {
+  const details = (detail as AuthenticationRequestOrdinalVDXFObject).data;
+
+  if (details == null || !details.isValid()) {
     throw new Error('Invalid authentication request details.');
   }
-  assertSignInNotExpired(request);
+  assertAuthenticationRequestNotExpired(details);
 };
 
 const assertUserDataDetail: DetailRule = (detail, request) => {
@@ -264,10 +267,6 @@ const assertAppAuthorizationDetail: DetailRule = (_detail, request) => {
 
 const assertInvoiceDetail: DetailRule = () => undefined;
 
-const refuseWalletBackup: DetailRule = () => {
-  throw new Error('Wallet backups are not supported by Verus Desktop yet.');
-};
-
 const DETAIL_RULES: [abstract new (...args: never[]) => OrdinalVDXFObject, DetailRule][] = [
   [AuthenticationRequestOrdinalVDXFObject, assertAuthenticationDetail],
   [UserDataRequestOrdinalVDXFObject, assertUserDataDetail],
@@ -278,12 +277,20 @@ const DETAIL_RULES: [abstract new (...args: never[]) => OrdinalVDXFObject, Detai
   [SpendableKeyDetailsOrdinalVDXFObject, assertSpendableKeyDetail],
   [AppAuthorizationRequestOrdinalVDXFObject, assertAppAuthorizationDetail],
   [VerusPayInvoiceDetailsOrdinalVDXFObject, assertInvoiceDetail],
-  [CreateWalletBackupDetailsOrdinalVDXFObject, refuseWalletBackup],
 ];
+
+const ruleOf = (detail: OrdinalVDXFObject): DetailRule | undefined =>
+  DETAIL_RULES.find(([type]) => detail instanceof type)?.[1];
+
+export const assertSupportedDetailTypes = (request: GenericRequest): void => {
+  if (request.details.some(detail => ruleOf(detail) == null)) {
+    throw new Error('This request contains a detail type Verus Desktop does not support.');
+  }
+};
 
 export const assertRequestDetails = (request: GenericRequest): void => {
   for (const detail of request.details) {
-    const rule = DETAIL_RULES.find(([type]) => detail instanceof type)?.[1];
+    const rule = ruleOf(detail);
     if (rule == null) {
       throw new Error('This request contains a detail type Verus Desktop does not support.');
     }
@@ -301,12 +308,6 @@ export const assertSupportedLoginRequest = (request: LoginConsentRequest): void 
 
   const permissions = request.challenge.requested_access ?? [];
   for (const permission of permissions) {
-    if (LOGIN_CREDENTIALS.includes(permission.vdxfkey)) {
-      throw new Error(
-        'This sign-in asks for saved login credentials, which this type of request would send ' +
-          'unencrypted. Verus Desktop only sends them in an encrypted reply.'
-      );
-    }
     if (!LOGIN_SCOPES.includes(permission.vdxfkey)) {
       throw new Error('Unrecognized requested permission ' + permission.vdxfkey);
     }

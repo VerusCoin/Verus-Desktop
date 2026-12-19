@@ -11,7 +11,7 @@ import {
   VerusIdInterface,
 } from 'verusid-ts-client';
 
-import {assertRequestDetails, canBeUnsigned} from './requestRules';
+import {assertRequestDetails, assertSupportedDetailTypes, canBeUnsigned} from './requestRules';
 
 export {assertSignInNotExpired} from './requestRules';
 
@@ -60,15 +60,17 @@ export const assertSupportedRequest = (request: GenericRequest): void => {
     throw new Error('Storage sign-ins are not supported by Verus Desktop yet.');
   }
 
+  assertSupportedDetailTypes(request);
+
   if (!request.isSigned() && !canBeUnsigned(request)) {
     throw new Error('This type of request requires a signature');
   }
 
+  assertRequestDetails(request);
+
   if (!VerusIdInterface.validateUnsignedGenericRequest(request)) {
     throw new Error('The detail structure within the request is not valid.');
   }
-
-  assertRequestDetails(request);
 };
 
 export const requestSystemOf = (request: GenericRequest): string =>
@@ -156,6 +158,14 @@ export const assertNamedSigner = (request: GenericRequest | undefined, identity:
 export const assertConsentCaller = (req: {api_header?: {app_id?: string}} | undefined): void => {
   if (req?.api_header?.app_id !== 'VERUS_LOGIN_CONSENT_UI') {
     throw new Error('Only the login consent window can use this route.');
+  }
+};
+
+export const assertMainCaller = (
+  req: {api_header?: {app_id?: string; builtin?: boolean}} | undefined
+): void => {
+  if (req?.api_header?.builtin !== true || req.api_header.app_id !== 'VERUS_DESKTOP_MAIN') {
+    throw new Error('Only the Verus Desktop window can use this route.');
   }
 };
 

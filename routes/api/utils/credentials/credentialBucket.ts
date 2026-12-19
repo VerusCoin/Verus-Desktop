@@ -1,4 +1,4 @@
-import {DataDescriptor, IDENTITY_CREDENTIAL} from 'verus-typescript-primitives';
+import {IDENTITY_CREDENTIAL} from 'verus-typescript-primitives';
 
 import {ZGetEncryptionAddressResult} from '../../native/zgetencryptionaddress';
 
@@ -38,19 +38,4 @@ export const credentialBucketOf = async (
     extendedViewingKey: keys.extendedviewingkey,
     outerKey: result.vdxfid,
   };
-};
-
-export const isSealedDescriptor = (json: unknown): boolean => {
-  try {
-    const descriptor = DataDescriptor.fromJson(json as Parameters<typeof DataDescriptor.fromJson>[0]);
-    return (
-      descriptor.hasEncryptedData() &&
-      !descriptor.ivk?.length &&
-      !descriptor.ssk?.length &&
-      descriptor.epk?.length === 32 &&
-      (descriptor.objectdata?.length ?? 0) > 16
-    );
-  } catch {
-    return false;
-  }
 };

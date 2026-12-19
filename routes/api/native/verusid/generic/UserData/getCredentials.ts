@@ -1,14 +1,13 @@
 import {
   Credential,
-  DATA_DESCRIPTOR_VDXF_KEY,
-  DATA_TYPE_OBJECT_CREDENTIAL,
   fromBase58Check,
   IdentityDefinition,
 } from 'verus-typescript-primitives';
 
 import {appAuthorizationChecks} from '../../../../utils/appAuthorization';
 import {consentRoute} from '../../../../utils/consentRoute';
-import {credentialBucketOf, isSealedDescriptor} from '../../../../utils/credentials/credentialBucket';
+import {credentialBucketOf} from '../../../../utils/credentials/credentialBucket';
+import {decryptStoredCredentials} from '../../../../utils/credentials/sealedCredentials';
 
 interface Identity {
   identity: IdentityDefinition & {privateaddress?: string};
@@ -57,40 +56,18 @@ export default (api: any) => {
       return [];
     }
 
-    const credentialEntries = identityContent.identity.contentmultimap[credentialKey];
+    const stored = identityContent.identity.contentmultimap[credentialKey];
     const credentials: Credential[] = [];
 
-    for (const entry of credentialEntries) {
-      // Convert single univalues to an array to make the processing consistent.
-      const entriesToProcess: Array<Record<string, unknown>> = Array.isArray(entry)
-        ? entry
-        : [entry];
-
-      for (const singleEntry of entriesToProcess) {
-        if (isSealedDescriptor(singleEntry[DATA_DESCRIPTOR_VDXF_KEY.vdxfid])) {
-          const dataDescriptor = singleEntry[DATA_DESCRIPTOR_VDXF_KEY.vdxfid];
-
-          try {
-            const decryptedData = await api.native.decrypt_data(coin, {
-              datadescriptor: dataDescriptor,
-              evk: evk,
-            });
-
-            // The data descriptor is in a list.
-            if (decryptedData && Array.isArray(decryptedData)) {
-              const credObj = decryptedData[0] as Record<string, unknown>;
-              const credJson = credObj[DATA_TYPE_OBJECT_CREDENTIAL.vdxfid];
-              const cred = Credential.fromJson(
-                credJson as Parameters<typeof Credential.fromJson>[0]
-              );
-              credentials.push(cred);
-            }
-          } catch (err: unknown) {
-            const message = err instanceof Error ? err.message : String(err);
-            console.error(`Failed to decrypt credential: ${message}`);
-            // Decrypt the other credentials even if one fails.
-          }
-        }
+    for (const entry of Array.isArray(stored) ? stored : [stored]) {
+      try {
+        credentials.push(
+          ...(await decryptStoredCredentials(api, coin, entry, evk)).filter(credential =>
+            credential.isValid()
+          )
+        );
+      } catch (err: unknown) {
+        console.error(`Failed to decrypt credential: ${err instanceof Error ? err.message : err}`);
       }
     }
 

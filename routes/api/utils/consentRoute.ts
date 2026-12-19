@@ -1,4 +1,4 @@
-import {assertConsentCaller, assertRootSystem} from './genericRequest';
+import {assertConsentCaller, assertMainCaller, assertRootSystem} from './genericRequest';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {ROOT_SYSTEM_NAME} = require('./constants/dev_options');
@@ -6,7 +6,7 @@ const {ROOT_SYSTEM_NAME} = require('./constants/dev_options');
 interface RouteRequest {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   body: any;
-  api_header?: {app_id?: string};
+  api_header?: {app_id?: string; builtin?: boolean};
 }
 
 interface RouteResponse {
@@ -64,6 +64,24 @@ export const consentRoute = (
       assertConsentCaller(req);
       if (body?.[chainKey] != null) assertRootSystem(body[chainKey], subject);
       return run({...body, [chainKey]: ROOT_SYSTEM_NAME}, req);
+    },
+    encrypted
+  );
+
+export const mainRoute = (
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  api: any,
+  url: string,
+  {subject, encrypted = false}: ConsentRouteOptions,
+  run: RouteHandler
+): void =>
+  route(
+    api,
+    url,
+    (body, req) => {
+      assertMainCaller(req);
+      if (body?.chainTicker != null) assertRootSystem(body.chainTicker, subject);
+      return run({...body, chainTicker: ROOT_SYSTEM_NAME}, req);
     },
     encrypted
   );

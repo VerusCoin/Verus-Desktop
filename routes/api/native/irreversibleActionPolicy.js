@@ -117,6 +117,14 @@ const IRREVERSIBLE_ROUTE_SPECS = Object.freeze({
       alwaysRestrictCaller: true,
     }
   ),
+  "/native/verusid/generic/remove_connected_app": spec(
+    "Remove an app's access to your VerusID",
+    ["identity", "appID", "delegateID", "networkFee"],
+    {
+      allowedCallerIds: [MAIN_APPLICATION_ID],
+      alwaysRestrictCaller: true,
+    }
+  ),
   "/native/setidentitytimelock": spec("Change an identity timelock on-chain", [
     "chain", "identity", "lock",
   ]),
