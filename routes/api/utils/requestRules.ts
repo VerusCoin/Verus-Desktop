@@ -34,6 +34,7 @@ export const MAX_KDF_ITERS = 1000000;
 const MAX_ENCRYPTION_INDEX = 2147483647;
 const MAX_APP_AUTHORIZATION_REQUEST_BYTES = 64 * 1024;
 const MAX_APP_AUTHORIZATION_GIFT_BYTES = 32 * 1024;
+const SEED_ENTROPY_BYTES = 32;
 const LOGIN_SCOPES = [IDENTITY_VIEW.vdxfid];
 const UNSIGNED_DETAIL_TYPES = [
   VERUSPAY_INVOICE_DETAILS_VDXF_ORDINAL,
@@ -109,6 +110,8 @@ export const assertSpendableKeyFormat = (details: SpendableKeyDetails): void => 
     }
   } else if (!details.encryptionFormat.eq(SpendableKeyDetails.ENCRYPTION_FORMAT_NONE)) {
     throw new Error('Unsupported seed details encryption format.');
+  } else if (details.data.length !== SEED_ENTROPY_BYTES) {
+    throw new Error('Seed details must contain 32 bytes of BIP39 entropy.');
   }
 };
 

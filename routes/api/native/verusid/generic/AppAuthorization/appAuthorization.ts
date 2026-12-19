@@ -114,13 +114,13 @@ export default (api: any) => {
         throw new Error('Identities must be a list of identity addresses.');
       }
 
-      const allowed = await answerers(
+      const {answerers: allowed, notice} = await answerers(
         chainTicker,
         api.loginConsentUi.pendingRequestByHash(requestHash),
         identities
       );
 
-      return allowed === 'any' ? null : allowed;
+      return {identities: allowed === 'any' ? null : allowed, notice};
     }
   );
 

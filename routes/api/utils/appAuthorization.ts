@@ -32,7 +32,7 @@ import {
   MAX_CREDENTIAL_BUCKET_ENTRIES,
   storedBytesOf,
 } from './credentials/sealedCredentials';
-import {assertSignInConstraints} from './genericRequest';
+import {assertSignInConstraints, requestedCredentialKeys} from './genericRequest';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('./constants/dev_options');
@@ -47,9 +47,29 @@ const RESPONSE_NOT_AUTHORIZED =
 const NO_SELECTED_USER =
   'Select the authorizing user identity before executing a delegated app request.';
 const NO_APPROVER =
-  'No identity in this wallet can approve this app. It needs an identity whose signing keys are all in this wallet.';
+  'No identity in this wallet can approve this app. It needs an identity with a private address whose signing keys are all in this wallet.';
+const NO_PRIVATE_ADDRESS =
+  'Identity must have a z-address (private address) to store encrypted credentials.';
+const NO_PRIVATE_IDENTITY =
+  'No identity in this wallet has a private address, which this request needs.';
+
+class NoPrivateAddressError extends Error {
+  constructor() {
+    super(NO_PRIVATE_ADDRESS);
+  }
+}
 
 export type AppAnswerers = 'any' | string[];
+
+const hasPrivateAddress = (user: IdentityRevision): boolean =>
+  !!(user.identity as {privateaddress?: string}).privateaddress;
+
+const noPrivateAddressNotice = (count: number): string | null =>
+  count === 0
+    ? null
+    : count === 1
+      ? '1 identity is not listed because it has no private address, which this request needs.'
+      : `${count} identities are not listed because they have no private address, which this request needs.`;
 
 interface NamedIdentity {
   fullyqualifiedname?: string;
@@ -157,13 +177,12 @@ export const appAuthorizationChecks = (api: any) => {
     return (await controls(coin, current, false)) && (await controls(coin, signed, true));
   };
 
-  const assertUserMayAct = async (
+  const assertMayAct = async (
     coin: string,
     request: GenericRequest,
-    identityID: string
+    user: IdentityRevision
   ): Promise<IdentityRevision> => {
-    const user = await revisionOf(identityID);
-
+    if (!hasPrivateAddress(user)) throw new NoPrivateAddressError();
     if (
       user.status !== 'active' ||
       user.blockheight < 1 ||
@@ -182,16 +201,18 @@ export const appAuthorizationChecks = (api: any) => {
     return user;
   };
 
+  const assertUserMayAct = async (
+    coin: string,
+    request: GenericRequest,
+    identityID: string
+  ): Promise<IdentityRevision> => assertMayAct(coin, request, await revisionOf(identityID));
+
   const approvalViewOf = async (coin: string, identityID: string) => {
     const {source} = chainOf();
     const user = {identityID, systemID: ROOT_SYSTEM_ID};
     const zaddress = ((await revisionOf(identityID)).identity as {privateaddress?: string})
       .privateaddress;
-    if (!zaddress) {
-      throw new Error(
-        'Identity must have a z-address (private address) to store encrypted credentials.'
-      );
-    }
+    if (!zaddress) throw new NoPrivateAddressError();
 
     const {outerKey, extendedViewingKey} = await credentialBucketOf(api, coin, identityID, zaddress);
 
@@ -377,20 +398,39 @@ export const appAuthorizationChecks = (api: any) => {
     }
   };
 
+  const withPrivateAddress = async (
+    candidates: string[]
+  ): Promise<{answerers: AppAnswerers; notice: string | null}> => {
+    const answerers: string[] = [];
+    for (const identityID of candidates) {
+      if (hasPrivateAddress(await revisionOf(identityID))) answerers.push(identityID);
+    }
+
+    if (answerers.length === 0) throw new Error(NO_PRIVATE_IDENTITY);
+
+    return {answerers, notice: noPrivateAddressNotice(candidates.length - answerers.length)};
+  };
+
   const answerers = async (
     coin: string,
     request: GenericRequest,
     candidates: string[]
-  ): Promise<AppAnswerers> => {
-    if (!request.hasAppOrDelegatorID()) return 'any';
+  ): Promise<{answerers: AppAnswerers; notice: string | null}> => {
+    const unique = [...new Set(candidates)];
+    const needsPrivateAddress = hasAppKeys(request) || requestedCredentialKeys(request).length > 0;
+    const anyone = async () =>
+      needsPrivateAddress ? withPrivateAddress(unique) : {answerers: 'any' as const, notice: null};
+
+    if (!request.hasAppOrDelegatorID()) return anyone();
 
     const handshake = hasAppAuthorizationRequest(request);
     if (handshake) await assertHandshakeAdmitted(request);
-    else if (await signerIsSelfControlled(coin, request)) return 'any';
+    else if (await signerIsSelfControlled(coin, request)) return anyone();
     else assertSignedExpiry(request);
 
     const answerers: string[] = [];
-    for (const identityID of [...new Set(candidates)]) {
+    let withoutPrivateAddress = 0;
+    for (const identityID of unique) {
       try {
         if (handshake) await assertUserMayAct(coin, request, identityID);
         else if ((await currentApproval(coin, request, identityID)) == null) continue;
@@ -398,12 +438,13 @@ export const appAuthorizationChecks = (api: any) => {
         answerers.push(identityID);
       } catch (e) {
         if (e instanceof UnsupportedDelegatorProfileError) throw e;
+        if (e instanceof NoPrivateAddressError) withoutPrivateAddress++;
       }
     }
 
     if (answerers.length === 0) throw new Error(handshake ? NO_APPROVER : NO_LINKED_APP_APPROVAL);
 
-    return answerers;
+    return {answerers, notice: noPrivateAddressNotice(withoutPrivateAddress)};
   };
 
   const assertDelegatorGrant = async (
