@@ -171,22 +171,6 @@ export default (api: any) => {
 
   consentRoute(
     api,
-    '/native/verusid/generic/use_app_authorization',
-    {subject: 'app authorization'},
-    ({chainTicker, requestHash, identity}, req) =>
-      withClaim(
-        () => api.loginConsentUi.beginCallerDetail(req, 'app-authorization', requestHash, identity),
-        async (claim: {request: GenericRequest}) => {
-          const {detail, grantID} = await approvalUpdate(chainTicker, claim.request, identity);
-          if (detail != null) throw new Error('This identity has not approved this delegate yet.');
-
-          return {grantID, txid: null};
-        }
-      )
-  );
-
-  consentRoute(
-    api,
     '/native/verusid/generic/app_authorization_status',
     {subject: 'app authorization'},
     async ({chainTicker, requestHash}) => {
