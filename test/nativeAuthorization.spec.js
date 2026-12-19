@@ -338,6 +338,7 @@ describe("central native authorization", function () {
       },
       getParentWindow: () => parentWindow,
       now: () => now,
+      wait: async () => {},
       minPromptIntervalMs: 750,
       maxPromptsPerWindow: 2,
       promptWindowMs: 60_000,
@@ -384,5 +385,58 @@ describe("central native authorization", function () {
     assert.strictEqual(windowLimit.status, "error");
     assert.strictEqual(windowLimit.code, "RATE_LIMITED");
     assert.strictEqual(promptCount, 2);
+  });
+  it("stays busy while waiting out the gap after a quick answer", async function () {
+    const parentWindow = interactiveWindow();
+    let now = 10_000;
+    let promptCount = 0;
+    let releaseWait;
+    const waits = [];
+    const service = createNativeAuthorizationService({
+      dialog: {
+        showMessageBox: async () => {
+          promptCount += 1;
+          return { response: 1 };
+        },
+      },
+      getParentWindow: () => parentWindow,
+      now: () => now,
+      wait: (ms) => {
+        waits.push(ms);
+        return new Promise((resolve) => {
+          releaseWait = () => {
+            now += ms;
+            resolve();
+          };
+        });
+      },
+      minPromptIntervalMs: 750,
+    });
+
+    const first = await service.authorize(
+      authorizationRequest(AUTHORIZATION_SCOPES.IRREVERSIBLE_ACTION)
+    );
+    assert.strictEqual(first.status, "approved");
+
+    now += 100;
+    const waiting = service.authorize(
+      authorizationRequest(AUTHORIZATION_SCOPES.IRREVERSIBLE_ACTION)
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepStrictEqual(waits, [650]);
+    assert.strictEqual(service.isBusy(), true);
+    assert.strictEqual(promptCount, 1);
+
+    const overlapping = await service.authorize(
+      authorizationRequest(AUTHORIZATION_SCOPES.SENSITIVE_DATA)
+    );
+    assert.strictEqual(overlapping.status, "error");
+    assert.strictEqual(overlapping.code, "BUSY");
+    assert.strictEqual(promptCount, 1);
+
+    releaseWait();
+    assert.strictEqual((await waiting).status, "approved");
+    assert.strictEqual(promptCount, 2);
+    assert.strictEqual(service.isBusy(), false);
   });
 });

@@ -83,7 +83,7 @@ describe("security dependency compatibility", () => {
     const baseUrl = `http://127.0.0.1:${applicationPort}`;
 
     try {
-      assert.strictEqual(axios.VERSION, "1.18.0");
+      assert.strictEqual(axios.VERSION, "1.22.0");
 
       const postResponse = await axios.post(
         `${baseUrl}/rpc`,

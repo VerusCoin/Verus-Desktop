@@ -136,7 +136,9 @@ describe("release build integrity", function () {
       )
     );
 
-    assert.strictEqual(fs.existsSync(path.join(projectRoot, "yarn.lock")), true);
+    // Desktop installs with pnpm; the GUI and built-in plugins still use yarn.
+    assert.strictEqual(fs.existsSync(path.join(projectRoot, "pnpm-lock.yaml")), true);
+    assert.strictEqual(fs.existsSync(path.join(projectRoot, "yarn.lock")), false);
     assert.strictEqual(
       fs.existsSync(path.join(projectRoot, "gui", "Verus-Desktop-GUI", "react", "yarn.lock")),
       true
@@ -260,6 +262,11 @@ describe("release build integrity", function () {
     for (const line of installLines) {
       assert.match(line, /--frozen-lockfile/);
       assert.match(line, /--non-interactive/);
+    }
+    for (const line of Object.values(packageJson.scripts).filter((script) =>
+      /\bpnpm install\b/.test(script)
+    )) {
+      assert.match(line, /--frozen-lockfile/);
     }
 
     assert.match(builtinScript, /does not contain the required yarn\.lock/);

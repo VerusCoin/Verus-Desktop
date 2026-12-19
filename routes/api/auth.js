@@ -12,6 +12,11 @@ const {
 const TOKEN_WINDOW_MS = 10 * 60 * 1000;
 const TOKEN_HEX_LENGTH = 128;
 const DEFAULT_PROTECTED_ACTION_TIMEOUT_MS = 11 * 60 * 1000;
+// Response-signing routes the consent window may only call for its focused pending request.
+const PENDING_RESPONSE_CHECKS = Object.freeze({
+  "/native/verusid/login/sign_response": ["loginConsentUi", "hasPendingResponse"],
+  "/native/verusid/generic/sign_generic_response": ["genericRequestUi", "hasPendingGenericResponse"],
+});
 
 const decrypt = (data, key) => CryptoJS.AES.decrypt(data, key).toString(CryptoJS.enc.Utf8);
 const encrypt = (data, key) => CryptoJS.AES.encrypt(data, key).toString()
@@ -244,11 +249,13 @@ module.exports = (api) => {
               : undefined,
           effectiveStartupSecurityState: startupSecurityState,
           loginConsentSessionAvailable:
-            url === "/native/verusid/login/sign_response" &&
+            PENDING_RESPONSE_CHECKS[url] != null &&
             req.body.app_id === "VERUS_LOGIN_CONSENT_UI" &&
-            api.loginConsentUi != null &&
-            typeof api.loginConsentUi.hasPendingResponse === "function"
-              ? api.loginConsentUi.hasPendingResponse(payload && payload.response)
+            api[PENDING_RESPONSE_CHECKS[url][0]] != null &&
+            typeof api[PENDING_RESPONSE_CHECKS[url][0]][PENDING_RESPONSE_CHECKS[url][1]] === "function"
+              ? api[PENDING_RESPONSE_CHECKS[url][0]][PENDING_RESPONSE_CHECKS[url][1]](
+                  payload && payload.response
+                )
               : undefined,
         });
         if (authorizationRequest != null) {

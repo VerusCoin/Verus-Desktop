@@ -125,6 +125,7 @@ const createNativeAuthorizationService = (dependencies = {}) => {
     createOperationId = () => randomBytes(12).toString("hex"),
     audit = () => {},
     now = () => Date.now(),
+    wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     minPromptIntervalMs = DEFAULT_MIN_PROMPT_INTERVAL_MS,
     maxPromptsPerWindow = DEFAULT_MAX_PROMPTS_PER_WINDOW,
     promptWindowMs = DEFAULT_PROMPT_WINDOW_MS,
@@ -148,6 +149,7 @@ const createNativeAuthorizationService = (dependencies = {}) => {
   }
 
   let promptActive = false;
+  let lastPromptClosedAt = null;
   const promptTimes = [];
 
   const auditSafe = (event) => {
@@ -214,7 +216,10 @@ const createNativeAuthorizationService = (dependencies = {}) => {
         auditSafe({ scope: request.scope, actionId: request.actionId, outcome: "operation-id-failed" });
         return fixedError("INTERNAL_ERROR", "Native authorization failed closed.");
       }
-
+      if (lastPromptClosedAt != null) {
+        const remaining = minPromptIntervalMs - (now() - lastPromptClosedAt);
+        if (remaining > 0) await wait(remaining);
+      }
       const parentWindow = getParentWindow(request);
       if (!isInteractiveWindow(parentWindow)) {
         auditSafe({ operationId, scope: request.scope, actionId: request.actionId, outcome: "window-unavailable" });
@@ -249,6 +254,7 @@ const createNativeAuthorizationService = (dependencies = {}) => {
         return fixedError("DIALOG_FAILED", "Unable to obtain native authorization.");
       }
 
+      lastPromptClosedAt = now();
       if (confirmation == null || confirmation.response !== 1) {
         auditSafe({ operationId, scope: request.scope, actionId: request.actionId, outcome: "cancelled" });
         return { status: "cancelled" };

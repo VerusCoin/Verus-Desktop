@@ -5,11 +5,13 @@ module.exports = (api) => {
    * @param {String} coin The chainTicker of the coin to make the call on
    * @param {String} vdxfuri This message is converted from hex, the data is hashed, then returned
    * @param {Object} initialvdxfdata The optional data of (vdxfkey, uint256, indexnum) that is combined.
+   * @param {Object} [options] callDaemon options, { redactLogs: true } keeps the call out of the live log
    */
   api.native.get_vdxf_id = (
     coin,
     vdxfuri,
     initialvdxfdata = {},
+    options,
   ) => {
     return new Promise((resolve, reject) => {
       api.native
@@ -19,7 +21,8 @@ module.exports = (api) => {
           [
             vdxfuri,
             initialvdxfdata
-          ]
+          ],
+          options
         )
       .then(resultObj => {
         resolve(resultObj)

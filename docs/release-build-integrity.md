@@ -28,8 +28,11 @@ Use the same toolchain for a local build:
 
 ```sh
 source scripts/useBuildNode.sh
-yarn install --frozen-lockfile --non-interactive
+pnpm install --frozen-lockfile
 ```
+
+The root application installs with pnpm at the time of development the version used is 11.28.5. The GUI submodule and the built-in
+applications pinned below still install with Yarn.
 
 To update a built-in application, review the target commit, replace the full
 40-character commit in `scripts/buildBuiltinPlugins.sh`, and confirm that the commit contains a
@@ -53,10 +56,15 @@ tag-only reference.
 
 ## Dependency installs
 
-All release installs use Yarn's frozen lockfile mode. A missing or stale
-lockfile stops the build instead of silently resolving a new dependency graph.
-This applies to the root application, the GUI submodule, and both cloned
-built-in applications. The built-ins are explicitly built with
+All release installs use a frozen lockfile. A missing or stale lockfile stops
+the build instead of silently resolving a new dependency graph. The root
+application uses pnpm's frozen lockfile mode with `pnpm-lock.yaml`; the GUI
+submodule and both cloned built-in applications use Yarn's frozen lockfile mode
+with their own `yarn.lock`.
+
+The root application's install rules live in `pnpm-workspace.yaml` and are part of the pinned inputs
+
+The built-ins are explicitly built with
 `NODE_ENV=production`. The pinned Node 22 builder jobs enable OpenSSL's legacy
 provider only for compatibility with the built-ins' reviewed Webpack 4 build.
 

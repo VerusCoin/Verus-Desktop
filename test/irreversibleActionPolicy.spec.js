@@ -25,6 +25,23 @@ const MAIN_CONTEXT = Object.freeze({
   },
 });
 
+const CONSENT_CONTEXT = Object.freeze({
+  ...MAIN_CONTEXT,
+  callerAppId: "VERUS_LOGIN_CONSENT_UI",
+  loginConsentSessionAvailable: true,
+});
+
+const CONSENT_ONLY_ROUTES = Object.freeze([
+  "/native/verusid/generic/claim_spendable_key",
+  "/native/verusid/generic/pay_veruspay_invoice",
+  "/native/verusid/generic/execute_app_encryption_request",
+  "/native/verusid/identity/execute_identity_update_request",
+  "/native/verusid/generic/sign_data_packet",
+  "/native/verusid/generic/sign_generic_response",
+  "/native/verusid/login/sign_response",
+  "/native/verusid/provision/sign_id_provisioning_request",
+]);
+
 const EXPECTED_IRREVERSIBLE_ROUTES = Object.freeze([
   "/native/sendtx",
   "/native/sendcurrency",
@@ -49,6 +66,14 @@ const EXPECTED_IRREVERSIBLE_ROUTES = Object.freeze([
   "/native/sign_file",
   "/native/verusid/login/sign_response",
   "/native/verusid/provision/sign_id_provisioning_request",
+  "/native/verusid/giftcard/fund_spendable_key",
+  "/native/verusid/generic/claim_spendable_key",
+  "/native/verusid/generic/pay_veruspay_invoice",
+  "/native/verusid/identity/execute_identity_update_request",
+  "/native/verusid/generic/sign_generic_response",
+  "/native/sign_data",
+  "/native/verusid/generic/sign_data_packet",
+  "/native/verusid/generic/execute_app_encryption_request",
 ]);
 
 const EXPECTED_ALWAYS_AUTHORIZED_ROUTES = Object.freeze([
@@ -68,13 +93,18 @@ describe("irreversible API authorization policy", function () {
     );
 
     for (const route of EXPECTED_IRREVERSIBLE_ROUTES) {
-      const request = createApiAuthorizationRequest(route, {}, MAIN_CONTEXT);
+      const consentOnly = CONSENT_ONLY_ROUTES.includes(route);
+      const request = createApiAuthorizationRequest(
+        route,
+        {},
+        consentOnly ? CONSENT_CONTEXT : MAIN_CONTEXT
+      );
       assert.ok(request, `${route} must produce an authorization request`);
       assert.strictEqual(request.scope, AUTHORIZATION_SCOPES.IRREVERSIBLE_ACTION);
       assert.strictEqual(request.actionId, route);
       assert.match(request.detail, /normal safety check/i);
       assert.match(request.detail, /nothing to worry about/i);
-      assert.match(request.detail, /Requested by: Verus Desktop/);
+      assert.match(request.detail, consentOnly ? /Requested by: Verus Login/ : /Requested by: Verus Desktop/);
       assert.match(request.detail, /Action:/);
       assert.match(request.detail, /Details:/);
       assert.doesNotMatch(request.detail, /Backend|API route|Requesting component/);

@@ -41,8 +41,11 @@ const normalizeTicker = (value) =>
     : null;
 
 const nativeChainFromPayload = (route, payload) => {
-  if (route === "/native/verusid/login/sign_response") {
-    return normalizeTicker(payload && payload.response && payload.response.chainTicker);
+  if (
+    route === "/native/verusid/login/sign_response" ||
+    route === "/native/verusid/generic/sign_generic_response"
+  ) {
+    return normalizeTicker(payload && payload.chainTicker);
   }
   return normalizeTicker(payload && (
     payload.chainTicker || payload.chain || payload.coin
