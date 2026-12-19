@@ -178,6 +178,11 @@ const appConfig = {
           displayName: "Disable VerusID login",
           info: "Disable logging in with VerusID through browser redirects."
         },
+        experimentalFeatures: {
+          type: "checkbox",
+          displayName: "Experimental features",
+          info: "Enable features still in testing, such as VerusID generic requests, gift cards and connected apps."
+        },
       },
       electrum: {
         socketTimeout: {
