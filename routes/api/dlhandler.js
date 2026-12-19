@@ -46,7 +46,11 @@ module.exports = api => {
         }
       }
 
-      return api.loginConsentUi.deeplink(
+      const handler = id === GENERIC_REQUEST_DEEPLINK_VDXF_KEY.vdxfid
+        ? api.genericRequestUi
+        : api.loginConsentUi;
+
+      return handler.deeplink(
         {
           id: id,
           data: data,

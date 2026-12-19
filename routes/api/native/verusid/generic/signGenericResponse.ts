@@ -75,7 +75,7 @@ export default (api: any) => {
     {subject: 'response', encrypted: true},
     ({chainTicker, response}) =>
       withClaim(
-        () => api.loginConsentUi.beginPendingGenericResponse(response),
+        () => api.genericRequestUi.beginPendingGenericResponse(response),
         async (claim: {request?: GenericRequest; consume(): void; release(): void}) => {
           const genericResponse = new GenericResponse();
           genericResponse.fromBuffer(Buffer.from(response, 'hex'));

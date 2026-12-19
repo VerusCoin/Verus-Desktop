@@ -163,23 +163,23 @@ export default (api: any) => {
     '/native/get_credentials_by_scope',
     {subject: 'saved logins request', encrypted: true, chainKey: 'coin'},
     async ({coin, address, scope}) => {
-      if (!api.loginConsentUi.hasPendingCredentialScope(scope)) {
+      if (!api.genericRequestUi.hasPendingCredentialScope(scope)) {
         throw new Error('No focused login-consent request is pending for this scope');
       }
 
-      const requestedKeys: string[] = api.loginConsentUi.pendingCredentialKeys(scope);
+      const requestedKeys: string[] = api.genericRequestUi.pendingCredentialKeys(scope);
       if (requestedKeys.length === 0) {
         throw new Error('This request does not ask for saved logins.');
       }
 
       await appAuthorizationChecks(api).assertMayAnswer(
         coin,
-        api.loginConsentUi.pendingCredentialRequest(scope),
+        api.genericRequestUi.pendingCredentialRequest(scope),
         address
       );
 
       const result = await api.native.get_credentials_by_scope(coin, address, scope, requestedKeys);
-      api.loginConsentUi.recordCredentials(scope, address, result);
+      api.genericRequestUi.recordCredentials(scope, address, result);
 
       return result;
     }

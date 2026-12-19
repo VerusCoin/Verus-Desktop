@@ -97,7 +97,8 @@ export default (api: any) => {
     {subject: 'app keys request', encrypted: true},
     ({chainTicker, detailJSON, fromID, toID}, req) =>
       withClaim(
-        () => api.loginConsentUi.beginCallerDetail(req, 'app-encryption', detailJSON, fromID, toID),
+        () =>
+          api.genericRequestUi.beginCallerDetail(req, 'app-encryption', detailJSON, fromID, toID),
         async (claim: {request: GenericRequest}) => {
           const detail = AppEncryptionRequestDetails.fromJson(detailJSON);
           await appAuthorizationChecks(api).assertAppKeysUser(chainTicker, claim.request, fromID);

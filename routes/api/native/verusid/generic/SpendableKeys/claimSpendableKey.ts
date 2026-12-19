@@ -1082,7 +1082,7 @@ export default (api: any) => {
       expectedIdentities,
     }) =>
       api.native.verusid.generic.preview_spendable_key_claim(
-        api.loginConsentUi.keptRequestOf(request),
+        api.genericRequestUi.keptRequestOf(request),
         detailIndex,
         password,
         destinationAddress,
@@ -1108,7 +1108,7 @@ export default (api: any) => {
     }) =>
       withPartialResults(() =>
         api.native.verusid.generic.claim_spendable_key(
-          api.loginConsentUi.keptRequestOf(request),
+          api.genericRequestUi.keptRequestOf(request),
           detailIndex,
           password,
           destinationAddress,

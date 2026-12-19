@@ -120,6 +120,7 @@ api = require('./api/plugin/start')(api);
 api = require('./api/plugin/stop')(api);
 api = require('./api/plugin/builtin/authenticator')(api);
 api = require('./api/plugin/builtin/loginconsentui')(api);
+api = require('./api/plugin/builtin/genericrequestui')(api);
 api = require('./api/plugin/builtin/pbaasvisualizer')(api);
 
 api = require('./api/focus')(api);

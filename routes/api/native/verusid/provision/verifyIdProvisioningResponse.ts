@@ -29,7 +29,7 @@ export default (api: any) => {
     '/native/verusid/provision/verify_id_provisioning_response',
     async ({response, capability}, req) => {
       assertConsentCaller(req);
-      const {signerId, systemId} = api.loginConsentUi.provisioningSourceOf(capability);
+      const {signerId, systemId} = api.consentWindows.provisioningSourceOf(capability);
       if (new LoginConsentProvisioningResponse(response).signing_id !== signerId) {
         throw new Error('Provisioning response signer does not match the requested provider.');
       }

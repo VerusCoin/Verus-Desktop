@@ -467,7 +467,7 @@ export default (api: any) => {
 
       return withClaim(
         () =>
-          api.loginConsentUi.beginCallerDetail(
+          api.genericRequestUi.beginCallerDetail(
             req,
             'invoice',
             getVerusPayInvoiceDetails(genericRequest, detailIndex),

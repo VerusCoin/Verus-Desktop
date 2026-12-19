@@ -24,7 +24,7 @@ import {identityUpdateFeeSats, summarizeNetworkFees} from '../generic/networkFee
 const {assertValidSignatureRule} = require('../../identityUpdatePolicy');
 // dev_options.ts uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const {IS_TESTNET, ROOT_SYSTEM_ID} = require('../../../utils/constants/dev_options');
+const {ROOT_SYSTEM_ID} = require('../../../utils/constants/dev_options');
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 module.exports = (api: any) => {
@@ -43,7 +43,7 @@ module.exports = (api: any) => {
 
     // Find the identity by its address like Verus Mobile, since a sub-ID can have the same name
     // as another identity. Generic requests only run on VRSC or VRSCTEST.
-    const address = detail.getIdentityAddress(IS_TESTNET);
+    const address = detail.getIdentityAddress(request?.isTestnet());
 
     // Change the identity name in the detail to include `@` at the end so that it is valid
     // for the updateidentity daemon call.
@@ -187,7 +187,7 @@ module.exports = (api: any) => {
     '/native/verusid/identity/preview_identity_update_request',
     {subject: 'identity update'},
     ({chainTicker, detailJSON}) => {
-      const request = api.loginConsentUi.pendingRequestOf('identity-update', detailJSON);
+      const request = api.genericRequestUi.pendingRequestOf('identity-update', detailJSON);
       if (request == null) {
         throw new Error('This request detail is not part of the focused login-consent request');
       }
@@ -207,10 +207,12 @@ module.exports = (api: any) => {
     {subject: 'identity update'},
     ({chainTicker, detailJSON, networkFee}, req) => {
       const detail = IdentityUpdateRequestDetails.fromJson(detailJSON);
-      const identity = detail.getIdentityAddress(IS_TESTNET);
+      const identity = detail.getIdentityAddress(
+        api.genericRequestUi.pendingRequestOf('identity-update', detailJSON)?.isTestnet()
+      );
 
       return withClaim(
-        () => api.loginConsentUi.beginCallerDetail(req, 'identity-update', detailJSON, identity),
+        () => api.genericRequestUi.beginCallerDetail(req, 'identity-update', detailJSON, identity),
         async (claim: {request: GenericRequest}) => {
           await appAuthorizationChecks(api).assertMayAnswer(chainTicker, claim.request, identity);
           return api.native.verusid.identity.execute_identity_update_request(

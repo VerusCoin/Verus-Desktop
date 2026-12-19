@@ -35,10 +35,10 @@ export default (api: any) => {
     '/native/verusid/provision/sign_id_provisioning_request',
     async ({chainTicker, request, raddress, capability}, req) => {
       assertConsentCaller(req);
-      const {systemId} = api.loginConsentUi.provisioningSourceOf(capability);
+      const {systemId} = api.consentWindows.provisioningSourceOf(capability);
       const requestChain = await chainTickerOf(api, systemId);
       assertSameChain(chainTicker, requestChain, 'provisioning request');
-      const signing = api.loginConsentUi.beginProvisioningSigning(capability, request, raddress);
+      const signing = api.consentWindows.beginProvisioningSigning(capability, request, raddress);
 
       try {
         const signedRequest = await api.native.verusid.provision.sign_id_provisioning_request(

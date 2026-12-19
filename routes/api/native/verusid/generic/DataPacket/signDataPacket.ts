@@ -76,7 +76,7 @@ export default (api: any) => {
 
       return withClaim(
         () =>
-          api.loginConsentUi.beginCallerDetail(
+          api.genericRequestUi.beginCallerDetail(
             req,
             'data-packet',
             {packet: details, objectIndex},

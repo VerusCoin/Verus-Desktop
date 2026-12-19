@@ -36,7 +36,7 @@ export default (api: any) => {
       const provisioning =
         capability == null
           ? null
-          : api.loginConsentUi.beginGenericProvisioningRequestVerification(capability, request);
+          : api.genericRequestUi.beginGenericProvisioningRequestVerification(capability, request);
 
       try {
         const genericRequest = parseGenericRequestHex(request);
@@ -47,7 +47,7 @@ export default (api: any) => {
 
         if (verification.verified === true) {
           provisioning?.confirm();
-          api.loginConsentUi.confirmGenericRequestSignature(genericRequest);
+          api.genericRequestUi.confirmGenericRequestSignature(genericRequest);
         }
 
         return verification;

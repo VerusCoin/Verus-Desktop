@@ -97,7 +97,7 @@ export default (api: any) => {
   };
 
   const pendingApprovalRequest = (requestHash: unknown): GenericRequest => {
-    const request = api.loginConsentUi.pendingRequestOf('app-authorization', requestHash);
+    const request = api.genericRequestUi.pendingRequestOf('app-authorization', requestHash);
     if (request == null) {
       throw new Error('This request detail is not part of the focused login-consent request');
     }
@@ -116,7 +116,7 @@ export default (api: any) => {
 
       const {answerers: allowed, notice} = await answerers(
         chainTicker,
-        api.loginConsentUi.pendingRequestByHash(requestHash),
+        api.genericRequestUi.pendingRequestByHash(requestHash),
         identities
       );
 
@@ -142,7 +142,8 @@ export default (api: any) => {
     {subject: 'app authorization'},
     ({chainTicker, requestHash, identity, networkFee}, req) =>
       withClaim(
-        () => api.loginConsentUi.beginCallerDetail(req, 'app-authorization', requestHash, identity),
+        () =>
+          api.genericRequestUi.beginCallerDetail(req, 'app-authorization', requestHash, identity),
         (claim: {request: GenericRequest}) =>
           api.native.verusid.generic.approve_app_authorization(
             chainTicker,
@@ -159,7 +160,8 @@ export default (api: any) => {
     {subject: 'app authorization'},
     ({chainTicker, requestHash, identity}, req) =>
       withClaim(
-        () => api.loginConsentUi.beginCallerDetail(req, 'app-authorization', requestHash, identity),
+        () =>
+          api.genericRequestUi.beginCallerDetail(req, 'app-authorization', requestHash, identity),
         async (claim: {request: GenericRequest}) => {
           const {detail, grantID} = await approvalUpdate(chainTicker, claim.request, identity);
           if (detail != null) throw new Error('This identity has not approved this delegate yet.');
@@ -174,7 +176,7 @@ export default (api: any) => {
     '/native/verusid/generic/app_authorization_status',
     {subject: 'app authorization'},
     async ({chainTicker, requestHash}) => {
-      const {request, identity} = api.loginConsentUi.approvalOf(requestHash);
+      const {request, identity} = api.genericRequestUi.approvalOf(requestHash);
 
       return {confirmed: (await currentApproval(chainTicker, request, identity)) != null};
     }
