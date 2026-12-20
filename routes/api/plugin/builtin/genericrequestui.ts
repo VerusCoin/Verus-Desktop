@@ -20,6 +20,7 @@ import {
 import {hasAppAuthorizationRequest} from 'verusid-ts-client';
 
 import {appAuthorizationChecks} from '../../utils/appAuthorization';
+import {delegatedOperationsOf, Reservation} from '../../utils/delegatedOperations';
 import {
   assertConsentCaller,
   assertNamedSigner,
@@ -102,6 +103,26 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   api.genericRequestUi = {} as any;
+
+  const operations = delegatedOperationsOf(api);
+
+  const reserveOperation = async (
+    request: GenericRequest,
+    step: string,
+    user?: string,
+    keepAnswer = false
+  ): Promise<Reservation | null> => {
+    const expiresAt = await appAuthorizationChecks(api).delegatedUntil(ROOT_SYSTEM_NAME, request);
+    if (expiresAt == null) return null;
+
+    return operations.reserve(
+      requestHashOf(request).toString('hex'),
+      expiresAt,
+      step,
+      user,
+      keepAnswer
+    );
+  };
 
   // Prefixed so a generic request window can never match a v1 response in sign_response.
   const genericRequestFingerprint = (request: GenericRequest): string =>
@@ -218,6 +239,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
 
     return Object.freeze({
       request: entry.request,
+      reserve: () => reserveOperation(entry.request as GenericRequest, key, identity),
       consume(answer?: unknown) {
         if (finished) return;
         finished = true;
@@ -348,9 +370,26 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
       return Object.freeze({
         ...beginVerifiedClaim(genericResponseMatcher(response)),
         request: entry.request,
+        reserve: () =>
+          reserveOperation(
+            entry.request as GenericRequest,
+            'response',
+            parsed.signature.identityID.toIAddress(),
+            true
+          ),
       });
     }
     return beginVerifiedClaim(genericResponseMatcher(response));
+  };
+
+  const deliver = async (
+    request: GenericRequest,
+    response: string,
+    uris: ResponseURIJson[]
+  ): Promise<void> => {
+    await assertMayRelease(request, response);
+    if (uris.length) assertSignInNotExpired(request);
+    await api.genericRequestUi.respond(response, uris);
   };
 
   const assertMayRelease = async (request: GenericRequest, response: string): Promise<void> => {
@@ -479,6 +518,11 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
   ): Promise<any> => {
     const snapshot = snapshotGenericRequest(deeplink);
 
+    const saved = await operations.responseOf(snapshot.requestHash);
+    if (saved != null) {
+      return deliver(snapshot.request, saved, [...snapshot.responseUris]);
+    }
+
     return openConsentWindow(deeplink, originInfo, {
       systemId: snapshot.systemId,
       targetOf: () => genericProvisioningTarget(snapshot.request),
@@ -512,10 +556,11 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
         if (pendingEntry?.signedResponse == null || pendingEntry.signedResponse !== data.response) {
           throw new Error('Desktop only delivers the response it signed for this request');
         }
-        const uris = bindResponseUrisToRequest(data.uris, snapshot.responseUris);
-        await assertMayRelease(snapshot.request, data.response);
-        if (uris.length) assertSignInNotExpired(snapshot.request);
-        await api.genericRequestUi.respond(data.response, uris);
+        await deliver(
+          snapshot.request,
+          data.response,
+          bindResponseUrisToRequest(data.uris, snapshot.responseUris)
+        );
       },
     });
   };

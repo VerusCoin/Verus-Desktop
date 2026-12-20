@@ -1,3 +1,4 @@
+import {Reservation} from './delegatedOperations';
 import {assertConsentCaller, assertMainCaller, assertRootSystem} from './genericRequest';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -16,6 +17,7 @@ interface RouteResponse {
 interface Claim {
   consume(answer?: unknown): void;
   release(): void;
+  reserve?(): Promise<Reservation | null>;
 }
 
 interface ConsentRouteOptions {
@@ -92,15 +94,22 @@ export const withClaim = async <C extends Claim, T>(
   answerOf: (result: T) => unknown = result => result
 ): Promise<T> => {
   const claim = begin();
+  let reservation: Reservation | null = null;
+  let result: T;
 
   try {
-    const result = await run(claim);
-    claim.consume(answerOf(result));
-    return result;
+    reservation = (await claim.reserve?.()) ?? null;
+    result = await run(claim);
   } catch (e) {
     claim.release();
+    await reservation?.release().catch(() => undefined);
     throw e;
   }
+
+  const answer = answerOf(result);
+  claim.consume(answer);
+  await reservation?.done(answer);
+  return result;
 };
 
 export const withPartialResults = async <T>(

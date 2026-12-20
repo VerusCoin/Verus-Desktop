@@ -207,7 +207,7 @@ export const appAuthorizationChecks = (api: any) => {
     identityID: string
   ): Promise<IdentityRevision> => assertMayAct(coin, request, await revisionOf(identityID));
 
-  const approvalViewOf = async (coin: string, identityID: string) => {
+  const approvalViewOf = async (coin: string, identityID: string, mempool = false) => {
     const {source} = chainOf();
     const user = {identityID, systemID: ROOT_SYSTEM_ID};
     const zaddress = ((await revisionOf(identityID)).identity as {privateaddress?: string})
@@ -216,8 +216,10 @@ export const appAuthorizationChecks = (api: any) => {
 
     const {outerKey, extendedViewingKey} = await credentialBucketOf(api, coin, identityID, zaddress);
 
-    const {revision} = await loadCurrentIdentityContent(source, user, outerKey);
-    const stored = revision.identity.contentmultimap?.[outerKey];
+    const content = mempool
+      ? await api.native.get_identity_content(coin, identityID, {heightend: -1, vdxfkey: outerKey})
+      : (await loadCurrentIdentityContent(source, user, outerKey)).revision;
+    const stored = content.identity.contentmultimap?.[outerKey];
     const entries = stored == null ? [] : Array.isArray(stored) ? stored : [stored];
     if (entries.length > MAX_CREDENTIAL_BUCKET_ENTRIES) {
       throw new Error('The encrypted credential bucket exceeds this wallet’s supported entry count.');
@@ -292,9 +294,9 @@ export const appAuthorizationChecks = (api: any) => {
     return records;
   };
 
-  const connectionsOf = async (coin: string, identityID: string) => {
+  const connectionsOf = async (coin: string, identityID: string, mempool = false) => {
     const {source} = chainOf();
-    const {records, unreadable} = await approvalViewOf(coin, identityID);
+    const {records, unreadable} = await approvalViewOf(coin, identityID, mempool);
     const grants = await Promise.all(
       records
         .filter(
@@ -314,6 +316,30 @@ export const appAuthorizationChecks = (api: any) => {
     );
 
     return {grants, unreadable};
+  };
+
+  const pendingChangesOf = async (
+    coin: string,
+    identityID: string,
+    appID: string,
+    delegateID: string
+  ) => {
+    const keysOf = async (mempool: boolean) => {
+      const {grants} = await connectionsOf(coin, identityID, mempool);
+      return new Set(
+        grants
+          .filter(
+            ({identities}) => identities?.appID === appID && identities.delegateID === delegateID
+          )
+          .map(({entry}) => `${entry.source.outerKey}:${entry.source.storedValue.toString('hex')}`)
+      );
+    };
+    const [confirmed, withMempool] = await Promise.all([keysOf(false), keysOf(true)]);
+
+    return {
+      added: Array.from(withMempool).some(key => !confirmed.has(key)),
+      removed: Array.from(confirmed).some(key => !withMempool.has(key)),
+    };
   };
 
   const currentApproval = async (coin: string, request: GenericRequest, identityID: string) => {
@@ -364,6 +390,14 @@ export const appAuthorizationChecks = (api: any) => {
     if (signIn == null) throw new Error('A delegated request requires a current signed expiry.');
 
     validateAuthenticationExpiry(signIn.data);
+  };
+
+  const delegatedUntil = async (coin: string, request: GenericRequest): Promise<number | null> => {
+    if (!request.hasAppOrDelegatorID() || hasAppAuthorizationRequest(request)) return null;
+    if (await signerIsSelfControlled(coin, request)) return null;
+
+    const signIn = signInOf(request);
+    return signIn?.data.hasExpiryTime() ? signIn.data.expiryTime.toNumber() : null;
   };
 
   const assertHandshakeAdmitted = async (request: GenericRequest): Promise<void> => {
@@ -480,5 +514,7 @@ export const appAuthorizationChecks = (api: any) => {
     assertAppKeysUser,
     assertDelegatorGrant,
     connectionsOf,
+    pendingChangesOf,
+    delegatedUntil,
   };
 };

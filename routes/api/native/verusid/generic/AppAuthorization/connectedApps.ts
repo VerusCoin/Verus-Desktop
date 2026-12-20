@@ -27,7 +27,7 @@ const nameOf = (revision: unknown, identityID: string): string =>
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default (api: any) => {
-  const {connectionsOf} = appAuthorizationChecks(api);
+  const {connectionsOf, pendingChangesOf} = appAuthorizationChecks(api);
 
   const connectedAppsOf = async (coin: string, identityID: string) => {
     const {grants, unreadable} = await connectionsOf(coin, identityID);
@@ -76,7 +76,12 @@ export default (api: any) => {
     if (!identity) throw new Error(`No identity found for ${identityID}.`);
     assertWalletCanSign(identity);
 
-    const {grants} = await connectionsOf(coin, identity.identity.identityaddress);
+    const userID = identity.identity.identityaddress;
+    if ((await pendingChangesOf(coin, userID, appID as string, delegateID as string)).removed) {
+      throw new Error('Removing this app is already waiting for confirmation.');
+    }
+
+    const {grants} = await connectionsOf(coin, userID);
     const removals = new Map<string, ContentMultiMapRemove>();
 
     for (const {entry, identities} of grants) {

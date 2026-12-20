@@ -22,6 +22,7 @@ export default (api: any) => {
     assertUserMayAct,
     currentApproval,
     answerers,
+    pendingChangesOf,
   } = appAuthorizationChecks(api);
 
   const approvalUpdate = async (coin: string, request: GenericRequest, identityID: string) => {
@@ -33,6 +34,9 @@ export default (api: any) => {
 
     const {delegate, current} = await delegateOf(request);
     const appID = request.appOrDelegatorID!.toIAddress();
+    if ((await pendingChangesOf(coin, identityID, appID, delegate.identityID)).added) {
+      throw new Error('This approval is waiting for confirmation. Try again after the next block.');
+    }
     const app = await revisionOf(appID);
 
     const record = new AuthorizationCredential({
