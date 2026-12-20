@@ -68,6 +68,7 @@ if (!hasLock) {
   api.construct();
 
   const openurlhandler = require('./routes/deeplink/openurlhandler');
+  const openLink = openurlhandler.openWhenSignedIn(api);
 
   api.clearWriteLog();
   const {MasterSecret, BuiltinSecret} = require('./routes/preloads/keys');
@@ -375,6 +376,11 @@ if (!hasLock) {
   }
 
   app.whenReady().then(() => {
+    if (process.platform == 'win32' || process.platform == 'linux') {
+      const deeplink = process.argv.find(arg => arg.includes('://'));
+      if (deeplink) openLink(deeplink);
+    }
+
     if (!_argv.nogui) {
       startApp()
         .then(() => createMainWindow())
@@ -664,6 +670,8 @@ if (!hasLock) {
 
     enforceDevToolsPolicy(mainWindow);
 
+    mainWindow.webContents.on('did-start-loading', () => api.signOut());
+
     mainWindow.webContents.on('did-finish-load', () => {
       setTimeout(() => {
         mainWindow.show();
@@ -756,7 +764,7 @@ if (!hasLock) {
 
     if (process.platform == 'win32' || process.platform == 'linux') {
       const deeplink = argv.find(arg => arg.includes('://'));
-      if (deeplink) openurlhandler(null, deeplink, api.dlhandler);
+      if (deeplink) openLink(deeplink);
     }
   }
 
@@ -789,7 +797,7 @@ if (!hasLock) {
     removelink(app);
   }
 
-  app.on('open-url', (event, url) => openurlhandler(event, url, api.dlhandler));
+  app.on('open-url', (event, url) => openLink(url));
 
   // Emitted when all windows have been closed and the application will quit.
   // Calling event.preventDefault() will prevent the default behaviour, which is terminating the application.

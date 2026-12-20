@@ -2,12 +2,12 @@ import {
   AuthenticationRequestOrdinalVDXFObject,
   GenericRequest,
   nameAndParentAddrToIAddr,
-  RecipientConstraint,
   UserDataRequestOrdinalVDXFObject,
 } from 'verus-typescript-primitives';
 import {
   hasAppAuthorizationRequest,
   requestsStorageIdentities,
+  validateAuthenticationRecipient,
   VerusIdInterface,
 } from 'verusid-ts-client';
 
@@ -123,20 +123,15 @@ export interface SignInIdentity {
 export const assertSignInConstraints = (request: GenericRequest, identity: SignInIdentity): void => {
   for (const detail of request.details) {
     if (!(detail instanceof AuthenticationRequestOrdinalVDXFObject)) continue;
+    if (!detail.data.recipientConstraints?.length) continue;
 
-    const constraints = detail.data.recipientConstraints ?? [];
-    const allowed = (type: number): string[] =>
-      constraints.filter(constraint => constraint.type === type).map(c => c.identity.toIAddress());
-    const fails = (type: number, value?: string): boolean => {
-      const values = allowed(type);
-      return values.length > 0 && (value == null || !values.includes(value));
-    };
-
-    if (
-      fails(RecipientConstraint.REQUIRED_ID, identity.identityaddress) ||
-      fails(RecipientConstraint.REQUIRED_SYSTEM, identity.systemid) ||
-      fails(RecipientConstraint.REQUIRED_PARENT, identity.parent)
-    ) {
+    try {
+      validateAuthenticationRecipient(detail.data, {
+        identityID: identity.identityaddress ?? '',
+        systemID: identity.systemid ?? '',
+        parentID: identity.parent,
+      });
+    } catch {
       throw new Error('This sign-in cannot be answered by the identity that signs the reply.');
     }
   }

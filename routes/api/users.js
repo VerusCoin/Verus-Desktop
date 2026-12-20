@@ -198,12 +198,17 @@ module.exports = (api) => {
     }));
   });
 
+  api.signOut = () => {
+    api.currentUser = null
+    api.consentWindows?.closeAll()
+  }
+
   /*
    *  type: POST
    *  params: none
    */
   api.setPost('/users/logout', (req, res, next) => {
-    api.currentUser = null
+    api.signOut()
 
     res.send(JSON.stringify({
       msg: 'success',

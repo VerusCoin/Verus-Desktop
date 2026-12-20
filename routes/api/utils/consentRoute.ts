@@ -26,7 +26,7 @@ interface ConsentRouteOptions {
   chainKey?: string;
 }
 
-const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+export const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 export const sendResult = async (res: RouteResponse, run: () => unknown): Promise<void> => {
   try {

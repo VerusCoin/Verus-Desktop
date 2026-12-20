@@ -29,12 +29,20 @@ export default (api: any) => {
     await assertHandshakeAdmitted(request);
     const user = await assertUserMayAct(coin, request, identityID);
 
-    const existing = await currentApproval(coin, request, identityID);
-    if (existing != null) return {grantID: existing.record.data.grantID, detail: null};
-
     const {delegate, current} = await delegateOf(request);
     const appID = request.appOrDelegatorID!.toIAddress();
-    if ((await pendingChangesOf(coin, identityID, appID, delegate.identityID)).added) {
+    const [existing, pending] = await Promise.all([
+      currentApproval(coin, request, identityID),
+      pendingChangesOf(coin, identityID, appID, delegate.identityID),
+    ]);
+
+    if (pending.removed) {
+      throw new Error(
+        'Removing this app is waiting for confirmation. Try again after the next block.'
+      );
+    }
+    if (existing != null) return {grantID: existing.record.data.grantID, detail: null};
+    if (pending.added) {
       throw new Error('This approval is waiting for confirmation. Try again after the next block.');
     }
     const app = await revisionOf(appID);

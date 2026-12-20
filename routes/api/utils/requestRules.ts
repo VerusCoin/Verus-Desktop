@@ -25,7 +25,7 @@ import {
   VERUSPAY_INVOICE_DETAILS_VDXF_ORDINAL,
   VerusPayInvoiceDetailsOrdinalVDXFObject,
 } from 'verus-typescript-primitives';
-import {validateAppAuthorizationRequest} from 'verusid-ts-client';
+import {validateAppAuthorizationRequest, validateAuthenticationExpiry} from 'verusid-ts-client';
 
 import {assertNoAppAuthorizationCredentials} from './credentials/credentialBucketPolicy';
 
@@ -121,13 +121,7 @@ export const assertAuthenticationRequestNotExpired = (
 ): void => {
   if (details == null || !details.hasExpiryTime()) return;
 
-  if (details.expiryTime == null || !Number.isSafeInteger(nowSeconds) || nowSeconds < 0) {
-    throw new Error('Invalid authentication request expiry time.');
-  }
-
-  if (details.expiryTime.bitLength() <= 53 && details.expiryTime.toNumber() <= nowSeconds) {
-    throw new Error('Authentication request has expired.');
-  }
+  validateAuthenticationExpiry(details, nowSeconds);
 };
 
 export const assertSignInNotExpired = (

@@ -1,4 +1,8 @@
 const { dialog } = require('electron')
+const { ROOT_SYSTEM_NAME } = require('../api/utils/constants/dev_options')
+
+const RETRY_MS = 5000
+const MAX_WAIT_MS = 30 * 60 * 1000
 
 function showLinkError(e) {
   setTimeout(() => {
@@ -26,4 +30,50 @@ function openurlhandler(event, urlstring, apihandler) {
   }
 }
 
+function openWhenSignedIn(api, { retryMs = RETRY_MS, maxWaitMs = MAX_WAIT_MS } = {}) {
+  let pending = null
+  let since = 0
+  let waiting = false
+
+  const walletReady = async () => {
+    if (api.currentUser == null) return false
+
+    try {
+      await api.native.callDaemon(ROOT_SYSTEM_NAME, 'getinfo', [])
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  const check = async () => {
+    if (await walletReady()) {
+      const url = pending
+      pending = null
+      waiting = false
+      openurlhandler(null, url, api.dlhandler)
+      return
+    }
+
+    if (Date.now() - since > maxWaitMs) {
+      api.log('dropped a wallet link because no profile signed in in time', 'deeplink')
+      pending = null
+      waiting = false
+      return
+    }
+
+    setTimeout(check, retryMs)
+  }
+
+  return (url) => {
+    pending = url
+    since = Date.now()
+    if (waiting) return
+
+    waiting = true
+    check()
+  }
+}
+
 module.exports = openurlhandler
+module.exports.openWhenSignedIn = openWhenSignedIn

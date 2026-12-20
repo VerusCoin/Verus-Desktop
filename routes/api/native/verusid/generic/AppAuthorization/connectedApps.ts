@@ -5,7 +5,7 @@ import {
 } from 'verus-typescript-primitives';
 
 import {appAuthorizationChecks} from '../../../../utils/appAuthorization';
-import {mainRoute} from '../../../../utils/consentRoute';
+import {mainRoute, messageOf} from '../../../../utils/consentRoute';
 import {assertWalletCanSign} from '../../../../utils/genericRequest';
 import {identityUpdateFeeSats, summarizeNetworkFees} from '../networkFees';
 
@@ -19,8 +19,6 @@ interface ConnectedApp {
   delegateID: string;
   delegateName: string;
 }
-
-const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 const nameOf = (revision: unknown, identityID: string): string =>
   (revision as {fullyqualifiedname?: string} | null)?.fullyqualifiedname ?? identityID;

@@ -99,6 +99,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     beginVerifiedClaim,
     minimizeAfterPost,
     openConsentWindow,
+    assertSignedIn,
   } = consentWindowsOf(api, dependencies);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -253,10 +254,6 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
       },
     });
   };
-
-  api.genericRequestUi.hasPendingDetail = (kind: DetailKind, detailJSON: unknown): boolean =>
-    matchingEntries(entry => entry.boundDetails?.includes(detailKey(kind, detailJSON)) === true)
-      .length > 0;
 
   api.genericRequestUi.pendingRequestOf = (
     kind: DetailKind,
@@ -516,9 +513,10 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     originInfo: OriginInfo
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ): Promise<any> => {
+    assertSignedIn();
     const snapshot = snapshotGenericRequest(deeplink);
 
-    const saved = await operations.responseOf(snapshot.requestHash);
+    const saved = await operations.responseOf(snapshot.requestHash).catch(() => null);
     if (saved != null) {
       return deliver(snapshot.request, saved, [...snapshot.responseUris]);
     }

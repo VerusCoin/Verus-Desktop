@@ -49,6 +49,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     beginVerifiedClaim,
     minimizeAfterPost,
     openConsentWindow,
+    assertSignedIn,
   } = consentWindowsOf(api, dependencies);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -236,6 +237,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     originInfo: OriginInfo
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ): Promise<any> => {
+    assertSignedIn();
     const snapshot = snapshotLoginRequest(deeplink);
 
     return openConsentWindow(deeplink, originInfo, {

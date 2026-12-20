@@ -778,6 +778,11 @@ export const consentWindowsOf = (api: any, dependencies: LoginConsentUiDependenc
             }
           },
           (pluginWindow: BrowserWindow) => {
+            if (api.currentUser == null) {
+              pluginWindow.close();
+              return;
+            }
+
             pendingWindowId = pluginWindow.id;
             const {session: provisioning, error: provisioningError} =
               createProvisioningSession(targetOf);
@@ -813,6 +818,19 @@ export const consentWindowsOf = (api: any, dependencies: LoginConsentUiDependenc
       }
     });
 
+  const assertSignedIn = (): void => {
+    if (api.currentUser == null) {
+      throw new Error('Sign in to Verus Desktop to open this request.');
+    }
+  };
+
+  const closeAll = (): void => {
+    for (const [id, entry] of pendingRequests) {
+      pendingRequests.delete(id);
+      if (entry.window != null && !entry.window.isDestroyed?.()) entry.window.close();
+    }
+  };
+
   api.consentWindows = {
     httpClient,
     externalShell,
@@ -838,6 +856,8 @@ export const consentWindowsOf = (api: any, dependencies: LoginConsentUiDependenc
     beginVerifiedClaim,
     minimizeAfterPost,
     openConsentWindow,
+    assertSignedIn,
+    closeAll,
   };
 
   return api.consentWindows;
