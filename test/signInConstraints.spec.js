@@ -10,10 +10,12 @@ const {
   CompactIAddressObject,
   GenericRequest,
   GenericResponse,
+  IdentityUpdateRequestDetails,
+  IdentityUpdateRequestOrdinalVDXFObject,
   RecipientConstraint,
   VerifiableSignatureData,
 } = require("verus-typescript-primitives");
-const { assertSignInConstraints } = require("../routes/api/utils/genericRequest");
+const { assertAnswerer, assertSignInConstraints } = require("../routes/api/utils/genericRequest");
 const { ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME } = require("../routes/api/utils/constants/dev_options");
 
 const ROUTE = "/native/verusid/generic/sign_generic_response";
@@ -65,7 +67,7 @@ const signingRoute = (request) => {
     setPost(route, handler) {
       handlers.set(route, handler);
     },
-    loginConsentUi: {
+    genericRequestUi: {
       beginPendingGenericResponse: () => ({ request, consume() {}, release() {} }),
     },
     native: {
@@ -77,7 +79,7 @@ const signingRoute = (request) => {
       verify_hash: async () => true,
       get_identity: async (coin, address) => {
         lookups.push(address);
-        return { identity: { ...identity, identityaddress: address } };
+        return { canspendfor: true, identity: { ...identity, identityaddress: address } };
       },
     },
   };
@@ -171,10 +173,33 @@ describe("sign-in constraints are checked when the reply is signed", function ()
     assert.strictEqual(route.signed(), 0);
   });
 
-  it("looks no identity up for a sign-in without constraints", async function () {
+  it("looks up only the signer for a sign-in without constraints", async function () {
     const route = signingRoute(signIn([]));
 
     assert.strictEqual((await route.sign(OTHER_USER)).msg, "success");
-    assert.deepStrictEqual(route.lookups, []);
+    assert.deepStrictEqual(route.lookups, [OTHER_USER]);
+  });
+});
+
+describe("the identity an update changes is the one that answers", function () {
+  const updateOf = (name) =>
+    new GenericRequest({
+      details: [
+        new IdentityUpdateRequestOrdinalVDXFObject({
+          data: IdentityUpdateRequestDetails.fromCLIJson({ name, parent: ROOT_SYSTEM_ID }, {}),
+        }),
+      ],
+      flags: GenericRequest.BASE_FLAGS.or(GenericRequest.FLAG_IS_TESTNET),
+    });
+
+  it("accepts the updated identity and refuses another", function () {
+    const request = updateOf("alice");
+    const alice = request.details[0].data.getIdentityAddress(true);
+
+    assertAnswerer(request, { ...identity, identityaddress: alice });
+    assert.throws(
+      () => assertAnswerer(request, identity),
+      new RegExp(`This request updates ${alice}, so only it can answer\\.`)
+    );
   });
 });

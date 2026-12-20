@@ -56,7 +56,7 @@ const createApi = ({ privateaddress = USER_ZADDRESS } = {}) => {
       posts.set(url, { handler, forceEncryption });
     },
   };
-  require("../routes/api/native/verusid/generic/executeAppEncryptionRequest").default(api);
+  require("../routes/api/native/verusid/generic/AppEncryption/executeAppEncryptionRequest").default(api);
   return { api, calls, posts };
 };
 

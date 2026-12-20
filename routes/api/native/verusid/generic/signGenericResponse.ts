@@ -9,7 +9,7 @@ import {
 import {appAuthorizationChecks} from '../../../utils/appAuthorization';
 import {consentRoute, withClaim} from '../../../utils/consentRoute';
 import {
-  assertSignInConstraints,
+  assertAnswerer,
   assertSignInNotExpired,
   assertWalletCanSign,
 } from '../../../utils/genericRequest';
@@ -86,7 +86,7 @@ export default (api: any) => {
 
             assertWalletCanSign(identity);
             await appAuthorizationChecks(api).assertMayAnswer(chainTicker, claim.request, signer);
-            assertSignInConstraints(claim.request, identity?.identity ?? {});
+            assertAnswerer(claim.request, identity?.identity ?? {});
             await encryptResponseDetails(chainTicker, claim.request, genericResponse);
             assertSignInNotExpired(claim.request);
           }

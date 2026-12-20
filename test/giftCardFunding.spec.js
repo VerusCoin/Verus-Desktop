@@ -6,12 +6,12 @@ const { ROOT_SYSTEM_ID } = require("../routes/api/utils/constants/dev_options");
 const {
   broadcastGiftCardFunding,
   getGiftCardFundingTopups,
-} = require("../routes/api/native/verusid/generic/fundSpendableKey");
+} = require("../routes/api/native/verusid/generic/SpendableKeys/fundSpendableKey");
 const {
   SPENDABLE_KEY_CLAIM_FEE_SATS,
   SPENDABLE_KEY_CLAIM_NON_NATIVE_FEE_SATS,
   selectUtxosForAmount,
-} = require("../routes/api/native/verusid/generic/spendableKeyHelpers");
+} = require("../routes/api/native/verusid/generic/SpendableKeys/spendableKeyHelpers");
 
 const TOKEN_ID = "i5f5njYtso65186mo5WHMkRme9YG6hrZE2";
 const native = (satoshis) => ({ currencyId: ROOT_SYSTEM_ID, currency: "VRSCTEST", satoshis });
@@ -112,13 +112,13 @@ describe("gift identity control", function () {
     assertGiftIdentitySupported,
     giftIdentityControlError,
     isLeftoverTooSmallToSweep,
-  } = require("../routes/api/native/verusid/generic/spendableKeyHelpers");
+  } = require("../routes/api/native/verusid/generic/SpendableKeys/spendableKeyHelpers");
   const {
     controlsClaimedIdentity,
-  } = require("../routes/api/native/verusid/generic/claimSpendableKey");
+  } = require("../routes/api/native/verusid/generic/SpendableKeys/claimSpendableKey");
   const {
     getIdentityAuthorityIssues,
-  } = require("../routes/api/native/verusid/generic/discoverSpendableKeyClaims");
+  } = require("../routes/api/native/verusid/generic/SpendableKeys/discoverSpendableKeyClaims");
 
   const GIFT_ID = toIAddress("gift", ROOT_SYSTEM_NAME);
   const GIVER_ID = toIAddress("giver", ROOT_SYSTEM_NAME);
@@ -222,7 +222,7 @@ describe("gift card key", function () {
   } = require("verus-typescript-primitives");
   const {
     spendableKeyDetailsOrdinalToMnemonic,
-  } = require("../routes/api/native/verusid/generic/spendableKeyHelpers");
+  } = require("../routes/api/native/verusid/generic/SpendableKeys/spendableKeyHelpers");
   const key = (encryptionformat) =>
     new SpendableKeyDetailsOrdinalVDXFObject({
       data: SpendableKeyDetails.fromJson({

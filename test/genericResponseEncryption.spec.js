@@ -432,8 +432,11 @@ describe("the reply Desktop checks before signing", () => {
           async verify_hash() {
             return true;
           },
+          async get_identity(coin, address) {
+            return { canspendfor: true, identity: { identityaddress: address } };
+          },
         },
-        loginConsentUi: {
+        genericRequestUi: {
           beginPendingGenericResponse: () => ({
             request: generic,
             consume: (signed) => consumed.push(signed),

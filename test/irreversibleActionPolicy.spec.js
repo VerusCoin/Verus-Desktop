@@ -40,6 +40,7 @@ const CONSENT_ONLY_ROUTES = Object.freeze([
   "/native/verusid/generic/sign_generic_response",
   "/native/verusid/login/sign_response",
   "/native/verusid/provision/sign_id_provisioning_request",
+  "/native/verusid/generic/approve_app_authorization",
 ]);
 
 const EXPECTED_IRREVERSIBLE_ROUTES = Object.freeze([
@@ -74,6 +75,8 @@ const EXPECTED_IRREVERSIBLE_ROUTES = Object.freeze([
   "/native/sign_data",
   "/native/verusid/generic/sign_data_packet",
   "/native/verusid/generic/execute_app_encryption_request",
+  "/native/verusid/generic/approve_app_authorization",
+  "/native/verusid/generic/remove_connected_app",
 ]);
 
 const EXPECTED_ALWAYS_AUTHORIZED_ROUTES = Object.freeze([

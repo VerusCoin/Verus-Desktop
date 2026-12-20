@@ -13,8 +13,9 @@ const {
   SaplingPaymentAddress,
   UserDataRequestDetails,
   UserDataRequestOrdinalVDXFObject,
+  VerifiableSignatureData,
 } = require("verus-typescript-primitives");
-const { ROOT_SYSTEM_NAME } = require("../routes/api/utils/constants/dev_options");
+const { ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME } = require("../routes/api/utils/constants/dev_options");
 
 const ROUTE = "/native/get_credentials_by_scope";
 const CONSENT = { app_id: "VERUS_LOGIN_CONSENT_UI", builtin: true };
@@ -66,32 +67,37 @@ const openRequest = async (details) => {
     },
     native: { verusid: { login: {}, provision: {} } },
   };
-  require("../routes/api/plugin/builtin/loginconsentui")(api, {
+  require("./loadConsentUi")(api, {
     httpClient: { async post() {} },
     shell: { async openExternal() {} },
   });
-  require("../routes/api/native/credentials/getCredentials").default(api);
+  require("../routes/api/native/verusid/generic/UserData/getCredentials").default(api);
   api.native.get_credentials_map = async () => ({
     [APP]: [savedLogin(ASKED_KEY, "asked"), savedLogin(OTHER_KEY, "not asked")],
   });
 
   const request = new GenericRequest({
     details,
-    appOrDelegatorID: CompactIAddressObject.fromAddress(APP),
+    signature: new VerifiableSignatureData({
+      version: VerifiableSignatureData.DEFAULT_VERSION,
+      systemID: CompactIAddressObject.fromAddress(ROOT_SYSTEM_ID),
+      identityID: CompactIAddressObject.fromAddress(APP),
+      signatureAsVch: Buffer.alloc(65, 1),
+    }),
     encryptResponseToAddress: new SaplingPaymentAddress({
       d: Buffer.alloc(11, 4),
       pkD: Buffer.alloc(32, 5),
     }),
     flags: GenericRequest.BASE_FLAGS.or(GenericRequest.FLAG_IS_TESTNET),
   });
-  api.loginConsentUi
-    .deeplink(
+  api
+    .openDeeplink(
       { id: GENERIC_REQUEST_DEEPLINK_VDXF_KEY.vdxfid, data: request.toBuffer().toString("hex") },
       { id: "VERUS_DESKTOP_MAIN", search_builtin: true }
     )
     .catch(() => {});
   await new Promise((resolve) => setImmediate(resolve));
-  api.loginConsentUi.confirmGenericRequestSignature(ROOT_SYSTEM_NAME, request);
+  api.genericRequestUi.confirmGenericRequestSignature(request);
 
   const read = async (credentialKeys) => {
     let sent;
@@ -145,7 +151,7 @@ describe("saved logins are picked by the request, not by the window", function (
   it("lists the keys of the focused request", async function () {
     const { api } = await openRequest([loginsDetail()]);
 
-    assert.deepStrictEqual(api.loginConsentUi.pendingCredentialKeys(APP), [ASKED_KEY]);
-    assert.deepStrictEqual(api.loginConsentUi.pendingCredentialKeys(USER), []);
+    assert.deepStrictEqual(api.genericRequestUi.pendingCredentialKeys(APP), [ASKED_KEY]);
+    assert.deepStrictEqual(api.genericRequestUi.pendingCredentialKeys(USER), []);
   });
 });

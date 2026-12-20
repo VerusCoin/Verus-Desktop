@@ -94,15 +94,15 @@ const openInvoice = async ({ currencyId = ROOT_SYSTEM_ID, balance = 1, identitie
       },
     },
   };
-  require("../routes/api/plugin/builtin/loginconsentui")(api, {
+  require("./loadConsentUi")(api, {
     httpClient: { async post() {} },
     shell: { async openExternal() {} },
   });
-  require("../routes/api/native/verusid/generic/payVerusPayInvoice").default(api);
+  require("../routes/api/native/verusid/generic/Invoice/payVerusPayInvoice").default(api);
 
   const request = invoiceRequest(currencyId).toBuffer().toString("hex");
-  api.loginConsentUi
-    .deeplink(
+  api
+    .openDeeplink(
       { id: GENERIC_REQUEST_DEEPLINK_VDXF_KEY.vdxfid, data: request },
       { id: "VERUS_DESKTOP_MAIN", search_builtin: true }
     )

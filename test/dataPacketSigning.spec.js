@@ -94,20 +94,21 @@ const openPacket = async (request) => {
     native: {
       verusid: { generic: {} },
       verify_hash: async () => true,
+      get_identity: async (coin, address) => ({ canspendfor: true, identity: { identityaddress: address } }),
       sign_data: async (coin, params) => {
         signed.push(Buffer.from(params.messagehex, "hex").toString("utf8"));
         return { signaturedata: signatureOf(signed.length) };
       },
     },
   };
-  require("../routes/api/plugin/builtin/loginconsentui")(api, {
+  require("./loadConsentUi")(api, {
     httpClient: { async post() {} },
     shell: { async openExternal() {} },
   });
-  require("../routes/api/native/verusid/generic/signDataPacket").default(api);
-  require("../routes/api/native/verusid/generic/verifyGenericRequest")(api);
+  require("../routes/api/native/verusid/generic/DataPacket/signDataPacket").default(api);
+  require("../routes/api/native/verusid/generic/verifyGenericRequest").default(api);
 
-  const delivered = api.loginConsentUi.deeplink(
+  const delivered = api.openDeeplink(
     { id: GENERIC_REQUEST_DEEPLINK_VDXF_KEY.vdxfid, data: request },
     { id: "VERUS_DESKTOP_MAIN", search_builtin: true }
   );
@@ -255,11 +256,11 @@ describe("generic response delivery", function () {
     const { api, signAll, answer } = await openPacket(requestHex(packet("hello")));
     const mismatch = /The response does not match what Desktop did for this request/;
 
-    assert.throws(() => api.loginConsentUi.beginPendingGenericResponse(answer()), mismatch);
+    assert.throws(() => api.genericRequestUi.beginPendingGenericResponse(answer()), mismatch);
     await signAll();
-    assert.throws(() => api.loginConsentUi.beginPendingGenericResponse(answer([1, 2, 9])), mismatch);
-    assert.throws(() => api.loginConsentUi.beginPendingGenericResponse(answer([1, 2])), mismatch);
-    api.loginConsentUi.beginPendingGenericResponse(answer()).consume(answer());
+    assert.throws(() => api.genericRequestUi.beginPendingGenericResponse(answer([1, 2, 9])), mismatch);
+    assert.throws(() => api.genericRequestUi.beginPendingGenericResponse(answer([1, 2])), mismatch);
+    api.genericRequestUi.beginPendingGenericResponse(answer()).consume(answer());
   });
 
   it("refuses a response Desktop did not sign for the request", async function () {
@@ -267,7 +268,7 @@ describe("generic response delivery", function () {
     await signAll();
     const signedAnswer = answer();
 
-    api.loginConsentUi.beginPendingGenericResponse(signedAnswer).consume(signedAnswer);
+    api.genericRequestUi.beginPendingGenericResponse(signedAnswer).consume(signedAnswer);
     await finish({ type: "v2", response: answer([3, 2, 1]), uris: [] });
     await assert.rejects(delivered, /only delivers the response it signed/);
   });
@@ -291,7 +292,7 @@ describe("generic response delivery", function () {
     await signAll();
     const signedAnswer = answer();
 
-    api.loginConsentUi.beginPendingGenericResponse(signedAnswer).consume(signedAnswer);
+    api.genericRequestUi.beginPendingGenericResponse(signedAnswer).consume(signedAnswer);
     await finish({ type: "v2", response: signedAnswer, uris: [] });
     assert.equal(await delivered, signedAnswer);
   });
@@ -300,7 +301,7 @@ describe("generic response delivery", function () {
 describe("data packet rules", function () {
   const {
     assertDataPacketIsForSigning,
-  } = require("../routes/api/native/verusid/generic/signDataPacket");
+  } = require("../routes/api/native/verusid/generic/DataPacket/signDataPacket");
   const withFlags = (...flags) => {
     const details = new DataPacketRequestDetails({ signableObjects: ["hello"] });
 

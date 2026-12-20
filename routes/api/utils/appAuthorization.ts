@@ -32,7 +32,7 @@ import {
   MAX_CREDENTIAL_BUCKET_ENTRIES,
   storedBytesOf,
 } from './credentials/sealedCredentials';
-import {assertSignInConstraints, requestedCredentialKeys} from './genericRequest';
+import {assertAnswerer, namesAnswerer, requestedCredentialKeys} from './genericRequest';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('./constants/dev_options');
@@ -52,6 +52,7 @@ const NO_PRIVATE_ADDRESS =
   'Identity must have a z-address (private address) to store encrypted credentials.';
 const NO_PRIVATE_IDENTITY =
   'No identity in this wallet has a private address, which this request needs.';
+const NO_NAMED_ANSWERER = 'No identity in this wallet is one this request can be answered by.';
 
 class NoPrivateAddressError extends Error {
   constructor() {
@@ -64,12 +65,46 @@ export type AppAnswerers = 'any' | string[];
 const hasPrivateAddress = (user: IdentityRevision): boolean =>
   !!(user.identity as {privateaddress?: string}).privateaddress;
 
-const noPrivateAddressNotice = (count: number): string | null =>
-  count === 0
-    ? null
-    : count === 1
-      ? '1 identity is not listed because it has no private address, which this request needs.'
-      : `${count} identities are not listed because they have no private address, which this request needs.`;
+export type AnswerersReason = 'named' | 'delegated' | 'handshake' | 'private';
+
+export const answerersNotice = (
+  reason: AnswerersReason,
+  names: string[],
+  withoutPrivateAddress: number
+): string | null => {
+  const [only] = names;
+  const reasons: Record<AnswerersReason, string | null> = {
+    named:
+      names.length === 1
+        ? `This request must be answered by ${only}.`
+        : `This request can only be answered by ${names.join(', ')}.`,
+    delegated:
+      names.length === 1
+        ? `Only ${only} approved this app, so only ${only} can answer.`
+        : `Only identities that approved this app can answer: ${names.join(', ')}.`,
+    handshake: names.length === 1 ? `Only ${only} can approve this app from this wallet.` : null,
+    private: null,
+  };
+  const missing =
+    withoutPrivateAddress === 0
+      ? null
+      : withoutPrivateAddress === 1
+        ? '1 other identity has no private address, which this request needs.'
+        : `${withoutPrivateAddress} other identities have no private address, ` +
+          'which this request needs.';
+  const notice = [reasons[reason], missing].filter(part => part != null).join(' ');
+
+  return notice === '' ? null : notice;
+};
+
+const fitsNamedAnswerer = (request: GenericRequest, revision: IdentityRevision): boolean => {
+  try {
+    assertAnswerer(request, revision.identity);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 interface NamedIdentity {
   fullyqualifiedname?: string;
@@ -195,7 +230,7 @@ export const appAuthorizationChecks = (api: any) => {
     if (!(await controls(coin, user, true))) {
       throw new Error('This wallet must hold every signing key of the selected identity.');
     }
-    assertSignInConstraints(request, user.identity);
+    assertAnswerer(request, user.identity);
     if (hasAppKeys(request)) assertNativeUser(user);
 
     return user;
@@ -432,19 +467,6 @@ export const appAuthorizationChecks = (api: any) => {
     }
   };
 
-  const withPrivateAddress = async (
-    candidates: string[]
-  ): Promise<{answerers: AppAnswerers; notice: string | null}> => {
-    const answerers: string[] = [];
-    for (const identityID of candidates) {
-      if (hasPrivateAddress(await revisionOf(identityID))) answerers.push(identityID);
-    }
-
-    if (answerers.length === 0) throw new Error(NO_PRIVATE_IDENTITY);
-
-    return {answerers, notice: noPrivateAddressNotice(candidates.length - answerers.length)};
-  };
-
   const answerers = async (
     coin: string,
     request: GenericRequest,
@@ -452,33 +474,62 @@ export const appAuthorizationChecks = (api: any) => {
   ): Promise<{answerers: AppAnswerers; notice: string | null}> => {
     const unique = [...new Set(candidates)];
     const needsPrivateAddress = hasAppKeys(request) || requestedCredentialKeys(request).length > 0;
-    const anyone = async () =>
-      needsPrivateAddress ? withPrivateAddress(unique) : {answerers: 'any' as const, notice: null};
+    const named = namesAnswerer(request);
+    const handshake = request.hasAppOrDelegatorID() && hasAppAuthorizationRequest(request);
 
-    if (!request.hasAppOrDelegatorID()) return anyone();
-
-    const handshake = hasAppAuthorizationRequest(request);
     if (handshake) await assertHandshakeAdmitted(request);
-    else if (await signerIsSelfControlled(coin, request)) return anyone();
-    else assertSignedExpiry(request);
+    const delegated =
+      request.hasAppOrDelegatorID() && !handshake && !(await signerIsSelfControlled(coin, request));
+    if (delegated) assertSignedExpiry(request);
+
+    if (!handshake && !delegated && !needsPrivateAddress && !named) {
+      return {answerers: 'any', notice: null};
+    }
 
     const answerers: string[] = [];
+    const names: string[] = [];
     let withoutPrivateAddress = 0;
     for (const identityID of unique) {
       try {
+        const revision = await revisionOf(identityID);
+        if (!fitsNamedAnswerer(request, revision)) continue;
+
         if (handshake) await assertUserMayAct(coin, request, identityID);
-        else if ((await currentApproval(coin, request, identityID)) == null) continue;
+        else if (delegated) {
+          if ((await currentApproval(coin, request, identityID)) == null) continue;
+        } else if (needsPrivateAddress && !hasPrivateAddress(revision)) {
+          throw new NoPrivateAddressError();
+        }
 
         answerers.push(identityID);
+        names.push((revision as {fullyqualifiedname?: string}).fullyqualifiedname ?? identityID);
       } catch (e) {
         if (e instanceof UnsupportedDelegatorProfileError) throw e;
         if (e instanceof NoPrivateAddressError) withoutPrivateAddress++;
       }
     }
 
-    if (answerers.length === 0) throw new Error(handshake ? NO_APPROVER : NO_LINKED_APP_APPROVAL);
+    if (answerers.length === 0) {
+      throw new Error(
+        handshake
+          ? NO_APPROVER
+          : delegated
+            ? NO_LINKED_APP_APPROVAL
+            : named
+              ? NO_NAMED_ANSWERER
+              : NO_PRIVATE_IDENTITY
+      );
+    }
 
-    return {answerers, notice: noPrivateAddressNotice(withoutPrivateAddress)};
+    const reason: AnswerersReason = named
+      ? 'named'
+      : delegated
+        ? 'delegated'
+        : handshake
+          ? 'handshake'
+          : 'private';
+
+    return {answerers, notice: answerersNotice(reason, names, withoutPrivateAddress)};
   };
 
   const assertDelegatorGrant = async (

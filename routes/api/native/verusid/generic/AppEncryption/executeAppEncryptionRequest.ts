@@ -6,7 +6,7 @@ import {
 
 import {appAuthorizationChecks} from '../../../../utils/appAuthorization';
 import {consentRoute, withClaim} from '../../../../utils/consentRoute';
-import {assertSignInConstraints} from '../../../../utils/genericRequest';
+import {assertAnswerer} from '../../../../utils/genericRequest';
 import {encryptionIndexOf} from '../../../../utils/requestRules';
 import {ZGetEncryptionAddressResult} from '../../../zgetencryptionaddress';
 
@@ -102,7 +102,7 @@ export default (api: any) => {
         async (claim: {request: GenericRequest}) => {
           const detail = AppEncryptionRequestDetails.fromJson(detailJSON);
           await appAuthorizationChecks(api).assertAppKeysUser(chainTicker, claim.request, fromID);
-          assertSignInConstraints(
+          assertAnswerer(
             claim.request,
             (await api.native.get_identity(chainTicker, fromID))?.identity ?? {}
           );

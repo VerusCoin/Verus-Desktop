@@ -36,18 +36,18 @@ const loadRoutes = () => {
       getRpcInterface: claim("rpc"),
     },
   };
-  require("../routes/api/plugin/builtin/loginconsentui")(api, {
+  require("./loadConsentUi")(api, {
     httpClient: { async post() {} },
     shell: { async openExternal() {} },
   });
-  require("../routes/api/native/verusid/generic/executeAppEncryptionRequest").default(api);
-  require("../routes/api/native/verusid/generic/signDataPacket").default(api);
-  require("../routes/api/native/verusid/generic/payVerusPayInvoice").default(api);
-  require("../routes/api/native/verusid/generic/claimSpendableKey").default(api);
+  require("../routes/api/native/verusid/generic/AppEncryption/executeAppEncryptionRequest").default(api);
+  require("../routes/api/native/verusid/generic/DataPacket/signDataPacket").default(api);
+  require("../routes/api/native/verusid/generic/Invoice/payVerusPayInvoice").default(api);
+  require("../routes/api/native/verusid/generic/SpendableKeys/claimSpendableKey").default(api);
   require("../routes/api/native/verusid/generic/signGenericResponse").default(api);
-  require("../routes/api/native/credentials/getCredentials").default(api);
-  require("../routes/api/native/verusid/login/signResponse")(api);
-  require("../routes/api/native/verusid/provision/signIdProvisioningRequest")(api);
+  require("../routes/api/native/verusid/generic/UserData/getCredentials").default(api);
+  require("../routes/api/native/verusid/login/signResponse").default(api);
+  require("../routes/api/native/verusid/provision/signIdProvisioningRequest").default(api);
 
   const post = async (route, req) => {
     let sent;
@@ -108,8 +108,8 @@ describe("request routes only answer the consent window", function () {
   it("gives no detail claim to the main window", function () {
     const { api } = loadRoutes();
 
-    assert.throws(() => api.loginConsentUi.beginCallerDetail(MAIN, "app-encryption", {}), CONSENT_ONLY);
-    assert.throws(() => api.loginConsentUi.beginCallerDetail(undefined, "invoice", {}), CONSENT_ONLY);
+    assert.throws(() => api.genericRequestUi.beginCallerDetail(MAIN, "app-encryption", {}), CONSENT_ONLY);
+    assert.throws(() => api.genericRequestUi.beginCallerDetail(undefined, "invoice", {}), CONSENT_ONLY);
   });
 
   for (const route of PROMPTED_CONSENT_ONLY_ROUTES) {

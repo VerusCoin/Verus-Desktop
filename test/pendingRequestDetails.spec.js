@@ -26,6 +26,10 @@ const {
   VerusIDSignature,
   VerusPayInvoiceDetails,
   VerusPayInvoiceDetailsOrdinalVDXFObject,
+  AuthenticationRequestDetails,
+  AuthenticationRequestOrdinalVDXFObject,
+  IDENTITY_VIEW,
+  RequestedPermission,
 } = require("verus-typescript-primitives");
 const { IS_TESTNET, ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME } = require("../routes/api/utils/constants/dev_options");
 
@@ -84,6 +88,9 @@ const openWindow = async ({
   signatureValid = true,
   chainTicker = ROOT_SYSTEM_NAME,
   details = [
+    new AuthenticationRequestOrdinalVDXFObject({
+      data: new AuthenticationRequestDetails({ requestID: CompactIAddressObject.fromAddress(REQUEST_ID) }),
+    }),
     new AppEncryptionRequestOrdinalVDXFObject({ data: appKeysDetail(0) }),
     new IdentityUpdateRequestOrdinalVDXFObject({ data: identityUpdateDetail() }),
   ],
@@ -113,11 +120,11 @@ const openWindow = async ({
       onFinishLoad(window);
     },
   };
-  require("../routes/api/plugin/builtin/loginconsentui")(api, {
+  require("./loadConsentUi")(api, {
     httpClient: { async post() {} },
     shell: { async openExternal() {} },
   });
-  require("../routes/api/native/verusid/generic/verifyGenericRequest")(api);
+  require("../routes/api/native/verusid/generic/verifyGenericRequest").default(api);
 
   const request = new GenericRequest({
     details,
@@ -130,7 +137,7 @@ const openWindow = async ({
     flags: GenericRequest.BASE_FLAGS.or(GenericRequest.FLAG_IS_TESTNET),
   });
   const hex = request.toBuffer().toString("hex");
-  api.loginConsentUi.deeplink(
+  api.openDeeplink(
     { id: GENERIC_REQUEST_DEEPLINK_VDXF_KEY.vdxfid, data: hex },
     { id: "VERUS_DESKTOP_MAIN", search_builtin: true }
   ).catch(() => {});
@@ -162,16 +169,16 @@ describe("execute routes only run details of the focused request", function () {
     const appKeys = appKeysDetail(0).toJson();
     const update = identityUpdateDetail().toJson();
 
-    const claim = api.loginConsentUi.beginCallerDetail(CONSENT, "app-encryption", appKeys);
+    const claim = api.genericRequestUi.beginCallerDetail(CONSENT, "app-encryption", appKeys, undefined, REQUEST_ID);
     claim.consume();
     assert.throws(
-      () => api.loginConsentUi.beginCallerDetail(CONSENT, "app-encryption", appKeys),
+      () => api.genericRequestUi.beginCallerDetail(CONSENT, "app-encryption", appKeys, undefined, REQUEST_ID),
       /not part of the focused login-consent request/
     );
 
-    api.loginConsentUi.beginCallerDetail(CONSENT, "identity-update", update).consume();
+    api.genericRequestUi.beginCallerDetail(CONSENT, "identity-update", update).consume();
     assert.throws(
-      () => api.loginConsentUi.beginCallerDetail(CONSENT, "identity-update", update),
+      () => api.genericRequestUi.beginCallerDetail(CONSENT, "identity-update", update),
       /not part of the focused/
     );
   });
@@ -180,20 +187,20 @@ describe("execute routes only run details of the focused request", function () {
     const { api } = await openWindow();
     const appKeys = appKeysDetail(0).toJson();
 
-    api.loginConsentUi.beginCallerDetail(CONSENT, "app-encryption", appKeys).release();
-    api.loginConsentUi.beginCallerDetail(CONSENT, "app-encryption", appKeys).consume();
+    api.genericRequestUi.beginCallerDetail(CONSENT, "app-encryption", appKeys, undefined, REQUEST_ID).release();
+    api.genericRequestUi.beginCallerDetail(CONSENT, "app-encryption", appKeys, undefined, REQUEST_ID).consume();
   });
 
   it("refuses a detail the request does not hold, or an unfocused window", async function () {
     const { api, blur } = await openWindow();
 
     assert.throws(
-      () => api.loginConsentUi.beginCallerDetail(CONSENT, "app-encryption", appKeysDetail(5).toJson()),
+      () => api.genericRequestUi.beginCallerDetail(CONSENT, "app-encryption", appKeysDetail(5).toJson(), undefined, REQUEST_ID),
       /not part of the focused/
     );
     blur();
     assert.throws(
-      () => api.loginConsentUi.beginCallerDetail(CONSENT, "app-encryption", appKeysDetail(0).toJson()),
+      () => api.genericRequestUi.beginCallerDetail(CONSENT, "app-encryption", appKeysDetail(0).toJson(), undefined, REQUEST_ID),
       /not part of the focused/
     );
   });
@@ -202,8 +209,8 @@ describe("execute routes only run details of the focused request", function () {
     const plain = await openWindow();
     const sealed = await openWindow({ sealed: true });
 
-    assert.strictEqual(plain.api.loginConsentUi.hasPendingCredentialScope(REQUEST_ID), false);
-    assert.strictEqual(sealed.api.loginConsentUi.hasPendingCredentialScope(REQUEST_ID), true);
+    assert.strictEqual(plain.api.genericRequestUi.hasPendingCredentialScope(REQUEST_ID), false);
+    assert.strictEqual(sealed.api.genericRequestUi.hasPendingCredentialScope(REQUEST_ID), true);
   });
 
   it("gives a v1 login window no saved credentials, since it can't ask for encryption", async function () {
@@ -222,24 +229,28 @@ describe("execute routes only run details of the focused request", function () {
         });
       },
     };
-    require("../routes/api/plugin/builtin/loginconsentui")(api, {
+    require("./loadConsentUi")(api, {
       httpClient: { async post() {} },
       shell: { async openExternal() {} },
     });
     const login = new LoginConsentRequest({
       system_id: "i5w5MuNik5NtLcYmNzcvaoixooEebB6MGV",
       signing_id: REQUEST_ID,
-      challenge: { challenge_id: REQUEST_ID, requested_access: [], created_at: 1664382484 },
+      challenge: {
+        challenge_id: REQUEST_ID,
+        requested_access: [new RequestedPermission(IDENTITY_VIEW.vdxfid)],
+        created_at: 1664382484,
+      },
     });
-    api.loginConsentUi
-      .deeplink(
+    api
+      .openDeeplink(
         { id: LOGIN_CONSENT_REQUEST_VDXF_KEY.vdxfid, data: login },
         { id: "VERUS_DESKTOP_MAIN", search_builtin: true }
       )
       .catch(() => {});
     await new Promise((resolve) => setImmediate(resolve));
 
-    assert.strictEqual(api.loginConsentUi.hasPendingCredentialScope(REQUEST_ID), false);
+    assert.strictEqual(api.genericRequestUi.hasPendingCredentialScope(REQUEST_ID), false);
   });
 });
 
@@ -250,21 +261,21 @@ describe("Desktop checks the request signature itself", function () {
     const { api, answer, verifyRequest } = await openWindow({ sealed: true, verify: false });
     const appKeys = appKeysDetail(0).toJson();
 
-    assert.throws(() => api.loginConsentUi.beginCallerDetail(CONSENT, "app-encryption", appKeys), NOT_VERIFIED);
-    assert.strictEqual(api.loginConsentUi.hasPendingDetail("app-encryption", appKeys), false);
-    assert.strictEqual(api.loginConsentUi.hasPendingCredentialScope(REQUEST_ID), false);
-    assert.throws(() => api.loginConsentUi.beginPendingGenericResponse(answer()), NOT_VERIFIED);
+    assert.throws(() => api.genericRequestUi.beginCallerDetail(CONSENT, "app-encryption", appKeys, undefined, REQUEST_ID), NOT_VERIFIED);
+    assert.strictEqual(api.genericRequestUi.pendingRequestOf("app-encryption", appKeys), undefined);
+    assert.strictEqual(api.genericRequestUi.hasPendingCredentialScope(REQUEST_ID), false);
+    assert.throws(() => api.genericRequestUi.beginPendingGenericResponse(answer()), NOT_VERIFIED);
 
     assert.deepStrictEqual(await verifyRequest(), { msg: "success", result: { verified: true } });
-    api.loginConsentUi.beginCallerDetail(CONSENT, "app-encryption", appKeys).consume();
-    assert.strictEqual(api.loginConsentUi.hasPendingCredentialScope(REQUEST_ID), true);
+    api.genericRequestUi.beginCallerDetail(CONSENT, "app-encryption", appKeys, undefined, REQUEST_ID).consume();
+    assert.strictEqual(api.genericRequestUi.hasPendingCredentialScope(REQUEST_ID), true);
   });
 
   it("stays locked when the signature does not verify", async function () {
     const { api } = await openWindow({ signatureValid: false });
 
     assert.throws(
-      () => api.loginConsentUi.beginCallerDetail(CONSENT, "app-encryption", appKeysDetail(0).toJson()),
+      () => api.genericRequestUi.beginCallerDetail(CONSENT, "app-encryption", appKeysDetail(0).toJson(), undefined, REQUEST_ID),
       NOT_VERIFIED
     );
   });
@@ -273,7 +284,7 @@ describe("Desktop checks the request signature itself", function () {
     const { api } = await openWindow({ chainTicker: OTHER_CHAIN });
 
     assert.throws(
-      () => api.loginConsentUi.beginCallerDetail(CONSENT, "app-encryption", appKeysDetail(0).toJson()),
+      () => api.genericRequestUi.beginCallerDetail(CONSENT, "app-encryption", appKeysDetail(0).toJson(), undefined, REQUEST_ID),
       NOT_VERIFIED
     );
   });
@@ -285,15 +296,15 @@ describe("Desktop checks the request signature itself", function () {
       details: [new VerusPayInvoiceDetailsOrdinalVDXFObject({ data: invoiceDetail() })],
     });
 
-    api.loginConsentUi.beginCallerDetail(CONSENT, "invoice", invoiceDetail()).consume();
+    api.genericRequestUi.beginCallerDetail(CONSENT, "invoice", invoiceDetail()).consume();
   });
 
-  it("never acts on an unsigned request for anything else", async function () {
+  it("never opens an unsigned request for anything else", async function () {
     const { api } = await openWindow({ signed: false, verify: false });
 
     assert.throws(
-      () => api.loginConsentUi.beginCallerDetail(CONSENT, "app-encryption", appKeysDetail(0).toJson()),
-      NOT_VERIFIED
+      () => api.genericRequestUi.beginCallerDetail(CONSENT, "app-encryption", appKeysDetail(0).toJson(), undefined, REQUEST_ID),
+      /This request detail is not part of the focused login-consent request/
     );
   });
 
@@ -304,6 +315,9 @@ describe("Desktop checks the request signature itself", function () {
         verusid: { login: {}, provision: {} },
         async verify_hash() {
           return true;
+        },
+        async get_currency() {
+          return { name: ROOT_SYSTEM_NAME };
         },
       },
       log() {},
@@ -321,19 +335,23 @@ describe("Desktop checks the request signature itself", function () {
         });
       },
     };
-    require("../routes/api/plugin/builtin/loginconsentui")(api, {
+    require("./loadConsentUi")(api, {
       httpClient: { async post() {} },
       shell: { async openExternal() {} },
     });
-    require("../routes/api/native/verusid/login/verifyRequest")(api);
+    require("../routes/api/native/verusid/login/verifyRequest").default(api);
     const login = new LoginConsentRequest({
       system_id: ROOT_SYSTEM_ID,
       signing_id: REQUEST_ID,
       signature: new VerusIDSignature({ signature: Buffer.alloc(65, 1).toString("base64") }),
-      challenge: { challenge_id: REQUEST_ID, requested_access: [], created_at: 1664382484 },
+      challenge: {
+        challenge_id: REQUEST_ID,
+        requested_access: [new RequestedPermission(IDENTITY_VIEW.vdxfid)],
+        created_at: 1664382484,
+      },
     });
-    api.loginConsentUi
-      .deeplink(
+    api
+      .openDeeplink(
         { id: LOGIN_CONSENT_REQUEST_VDXF_KEY.vdxfid, data: login },
         { id: "VERUS_DESKTOP_MAIN", search_builtin: true }
       )
@@ -434,46 +452,46 @@ describe("saved logins in the reply", function () {
   it("let the user switch identity on the sign-in screen", async function () {
     const { api } = await openLogins();
 
-    api.loginConsentUi.recordCredentials(REQUEST_ID, FIRST_ID, [login("first")]);
-    api.loginConsentUi.recordCredentials(REQUEST_ID, SECOND_ID, [login("second")]);
+    api.genericRequestUi.recordCredentials(REQUEST_ID, FIRST_ID, [login("first")]);
+    api.genericRequestUi.recordCredentials(REQUEST_ID, SECOND_ID, [login("second")]);
   });
 
   it("stop at once when an action already ran with another identity", async function () {
     const { api } = await openWindow({ sealed: true });
-    api.loginConsentUi.beginCallerDetail(CONSENT, "app-encryption", appKeysDetail(0).toJson(), FIRST_ID).consume();
+    api.genericRequestUi.beginCallerDetail(CONSENT, "app-encryption", appKeysDetail(0).toJson(), FIRST_ID, REQUEST_ID).consume();
 
     assert.throws(
-      () => api.loginConsentUi.recordCredentials(REQUEST_ID, SECOND_ID, [login("second")]),
+      () => api.genericRequestUi.recordCredentials(REQUEST_ID, SECOND_ID, [login("second")]),
       /All details in one response must use the same identity/
     );
-    api.loginConsentUi.recordCredentials(REQUEST_ID, FIRST_ID, [login("first")]);
+    api.genericRequestUi.recordCredentials(REQUEST_ID, FIRST_ID, [login("first")]);
   });
 
   it("only go to the identity the request names", async function () {
     const { api, request } = await openLogins(SECOND_ID);
 
     assert.throws(
-      () => api.loginConsentUi.recordCredentials(REQUEST_ID, FIRST_ID, [login("first")]),
+      () => api.genericRequestUi.recordCredentials(REQUEST_ID, FIRST_ID, [login("first")]),
       new RegExp(`This request must be answered by ${SECOND_ID}`)
     );
-    api.loginConsentUi.recordCredentials(REQUEST_ID, SECOND_ID, [login("second")]);
+    api.genericRequestUi.recordCredentials(REQUEST_ID, SECOND_ID, [login("second")]);
     assert.throws(
-      () => api.loginConsentUi.beginPendingGenericResponse(replyWith(request, FIRST_ID)),
+      () => api.genericRequestUi.beginPendingGenericResponse(replyWith(request, FIRST_ID)),
       /The response does not match what Desktop did for this request/
     );
-    api.loginConsentUi.beginPendingGenericResponse(replyWith(request, SECOND_ID, login("second"))).release();
+    api.genericRequestUi.beginPendingGenericResponse(replyWith(request, SECOND_ID, login("second"))).release();
   });
 
   it("only go out with the identity that signs the reply", async function () {
     const { api, request } = await openLogins();
-    api.loginConsentUi.recordCredentials(REQUEST_ID, FIRST_ID, [login("first")]);
-    api.loginConsentUi.recordCredentials(REQUEST_ID, SECOND_ID, [login("second")]);
+    api.genericRequestUi.recordCredentials(REQUEST_ID, FIRST_ID, [login("first")]);
+    api.genericRequestUi.recordCredentials(REQUEST_ID, SECOND_ID, [login("second")]);
 
     assert.throws(
-      () => api.loginConsentUi.beginPendingGenericResponse(replyWith(request, SECOND_ID, login("first"))),
+      () => api.genericRequestUi.beginPendingGenericResponse(replyWith(request, SECOND_ID, login("first"))),
       /The response does not match what Desktop did for this request/
     );
-    api.loginConsentUi.beginPendingGenericResponse(replyWith(request, SECOND_ID, login("second"))).release();
+    api.genericRequestUi.beginPendingGenericResponse(replyWith(request, SECOND_ID, login("second"))).release();
   });
 });
 
@@ -492,11 +510,11 @@ describe("requests Desktop opens", function () {
         windows += 1;
       },
     };
-    require("../routes/api/plugin/builtin/loginconsentui")(api, {
+    require("./loadConsentUi")(api, {
       httpClient: { async post() {} },
       shell: { async openExternal() {} },
     });
-    const result = api.loginConsentUi.deeplink(
+    const result = api.openDeeplink(
       { id: GENERIC_REQUEST_DEEPLINK_VDXF_KEY.vdxfid, data: request.toBuffer().toString("hex") },
       { id: "VERUS_DESKTOP_MAIN", search_builtin: true }
     );
@@ -531,8 +549,9 @@ describe("requests Desktop opens", function () {
     assert.strictEqual(windows(), 0);
   });
 
-  it("opens a request for its own network", function () {
-    const { windows } = open(new GenericRequest({ details: [signIn()], flags: OWN_NETWORK }));
+  it("opens a request for its own network", async function () {
+    const { windows } = open(new GenericRequest({ details: [signIn()], signature: signature(), flags: OWN_NETWORK }));
+    await new Promise((resolve) => setImmediate(resolve));
 
     assert.strictEqual(windows(), 1);
   });

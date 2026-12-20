@@ -6,8 +6,11 @@ const { describe, it } = require("node:test");
 const {
   AuthenticationRequestDetails,
   AuthenticationRequestOrdinalVDXFObject,
+  CompactIAddressObject,
   GenericRequest,
+  VerifiableSignatureData,
 } = require("verus-typescript-primitives");
+const { ROOT_SYSTEM_ID } = require("../routes/api/utils/constants/dev_options");
 
 const boxes = [];
 const loadModule = Module._load;
@@ -24,6 +27,12 @@ const link = (testnet) =>
     details: [
       new AuthenticationRequestOrdinalVDXFObject({ data: new AuthenticationRequestDetails({}) }),
     ],
+    signature: new VerifiableSignatureData({
+      version: VerifiableSignatureData.DEFAULT_VERSION,
+      systemID: CompactIAddressObject.fromAddress(ROOT_SYSTEM_ID),
+      identityID: CompactIAddressObject.fromAddress("i5f5njYtso65186mo5WHMkRme9YG6hrZE2"),
+      signatureAsVch: Buffer.alloc(65, 1),
+    }),
     flags: testnet
       ? GenericRequest.BASE_FLAGS.or(GenericRequest.FLAG_IS_TESTNET)
       : GenericRequest.BASE_FLAGS,
@@ -48,7 +57,7 @@ const desktop = ({ experimental = true, complete } = {}) => {
       if (complete !== undefined) setImmediate(() => onComplete(complete));
     },
   };
-  require("../routes/api/plugin/builtin/loginconsentui")(api, {
+  require("./loadConsentUi")(api, {
     httpClient: { async post() {} },
     shell: { async openExternal() {} },
   });

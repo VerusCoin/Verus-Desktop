@@ -136,12 +136,15 @@ describe("release build integrity", function () {
       )
     );
 
-    // Desktop installs with pnpm; the GUI and built-in plugins still use yarn.
     assert.strictEqual(fs.existsSync(path.join(projectRoot, "pnpm-lock.yaml")), true);
     assert.strictEqual(fs.existsSync(path.join(projectRoot, "yarn.lock")), false);
     assert.strictEqual(
-      fs.existsSync(path.join(projectRoot, "gui", "Verus-Desktop-GUI", "react", "yarn.lock")),
+      fs.existsSync(path.join(projectRoot, "gui", "Verus-Desktop-GUI", "react", "pnpm-lock.yaml")),
       true
+    );
+    assert.strictEqual(
+      fs.existsSync(path.join(projectRoot, "gui", "Verus-Desktop-GUI", "react", "yarn.lock")),
+      false
     );
     assert.match(
       guiPackageJson.scripts["test:security"],

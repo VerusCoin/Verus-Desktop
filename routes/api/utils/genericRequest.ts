@@ -1,6 +1,7 @@
 import {
   AuthenticationRequestOrdinalVDXFObject,
   GenericRequest,
+  IdentityUpdateRequestOrdinalVDXFObject,
   nameAndParentAddrToIAddr,
   UserDataRequestOrdinalVDXFObject,
 } from 'verus-typescript-primitives';
@@ -143,6 +144,34 @@ export const assertWalletCanSign = (identity: {canspendfor?: boolean} | null | u
       'The available wallet keys cannot satisfy this identity required signatures. Use a wallet with all required signing keys.'
     );
   }
+};
+
+export const updatedIdentities = (request: GenericRequest): string[] => [
+  ...new Set(
+    request.details.flatMap(detail =>
+      detail instanceof IdentityUpdateRequestOrdinalVDXFObject
+        ? [detail.data.getIdentityAddress(request.isTestnet())]
+        : []
+    )
+  ),
+];
+
+export const namesAnswerer = (request: GenericRequest): boolean =>
+  namedSigners(request).length > 0 ||
+  updatedIdentities(request).length > 0 ||
+  request.details.some(
+    detail =>
+      detail instanceof AuthenticationRequestOrdinalVDXFObject &&
+      (detail.data.recipientConstraints?.length ?? 0) > 0
+  );
+
+export const assertAnswerer = (request: GenericRequest, identity: SignInIdentity): void => {
+  assertNamedSigner(request, identity.identityaddress ?? '');
+
+  const updated = updatedIdentities(request).find(target => target !== identity.identityaddress);
+  if (updated != null) throw new Error(`This request updates ${updated}, so only it can answer.`);
+
+  assertSignInConstraints(request, identity);
 };
 
 export const assertNamedSigner = (request: GenericRequest | undefined, identity: string): void => {

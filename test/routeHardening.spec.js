@@ -5,13 +5,17 @@ const { describe, it } = require("node:test");
 const BN = require("bn.js");
 const {
   AppEncryptionRequestDetails,
+  AppEncryptionRequestOrdinalVDXFObject,
   AppEncryptionResponseDetails,
+  AuthenticationRequestDetails,
+  AuthenticationRequestOrdinalVDXFObject,
   AuthenticationResponseDetails,
   AuthenticationResponseOrdinalVDXFObject,
   CompactIAddressObject,
   Credential,
   DATA_TYPE_OBJECT_CREDENTIAL,
   DataDescriptor,
+  GenericRequest,
   GenericResponse,
   Identity,
   IDENTITY_CREDENTIAL,
@@ -23,6 +27,8 @@ const {
   SaplingExtendedViewingKey,
   SaplingPaymentAddress,
   toBase58Check,
+  toIAddress,
+  VerifiableSignatureData,
 } = require("verus-typescript-primitives");
 const { createApiAuthorizationRequest } = require("../routes/api/native/irreversibleActionPolicy");
 const { nativeChainFromPayload } = require("../routes/api/native/protectedActionExecution");
@@ -125,7 +131,7 @@ describe("routes that must stay internal", function () {
   });
 
   it("encrypt_app_encryption_response has no HTTP route", function () {
-    const { api, posts } = load("../routes/api/native/verusid/generic/encryptAppEncryptionResponse");
+    const { api, posts } = load("../routes/api/native/verusid/generic/AppEncryption/encryptAppEncryptionResponse");
 
     assert.strictEqual(posts.size, 0);
     assert.strictEqual(typeof api.native.verusid.generic.encrypt_app_encryption_response, "function");
@@ -178,7 +184,7 @@ describe("secrets stay out of the logs", function () {
 
   it("sealing app keys signs them without logging", async function () {
     const calls = [];
-    const { api } = load("../routes/api/native/verusid/generic/encryptAppEncryptionResponse", {
+    const { api } = load("../routes/api/native/verusid/generic/AppEncryption/encryptAppEncryptionResponse", {
       async sign_data(coin, params, options) {
         calls.push(options);
         return { mmrdescriptor_encrypted: { datadescriptors: [SEALED] } };
@@ -197,11 +203,28 @@ describe("secrets stay out of the logs", function () {
 });
 
 describe("app keys only leave Desktop sealed", function () {
+  const USER_NAME = `user.${ROOT_SYSTEM_NAME}@`;
+  const NATIVE_USER = toIAddress(USER_NAME, ROOT_SYSTEM_NAME);
+  const signed = (details) =>
+    new GenericRequest({
+      details,
+      signature: new VerifiableSignatureData({
+        version: VerifiableSignatureData.DEFAULT_VERSION,
+        systemID: CompactIAddressObject.fromAddress(ROOT_SYSTEM_ID),
+        identityID: CompactIAddressObject.fromAddress(APP_ID),
+        signatureAsVch: Buffer.alloc(65, 1),
+      }),
+      flags: GenericRequest.BASE_FLAGS.or(GenericRequest.FLAG_IS_TESTNET),
+    });
   const createApi = () => {
     const sealedTo = [];
-    const { api, posts } = load("../routes/api/native/verusid/generic/executeAppEncryptionRequest", {
+    const claim = { request: signed([]), consume() {}, release() {} };
+    const { api, posts } = load("../routes/api/native/verusid/generic/AppEncryption/executeAppEncryptionRequest", {
       async get_identity() {
-        return { identity: { identityaddress: USER_ID, privateaddress: USER_ZADDRESS } };
+        return {
+          fullyqualifiedname: USER_NAME,
+          identity: { identityaddress: NATIVE_USER, privateaddress: USER_ZADDRESS, systemid: ROOT_SYSTEM_ID },
+        };
       },
       async z_get_encryption_address(coin, args) {
         return {
@@ -211,7 +234,7 @@ describe("app keys only leave Desktop sealed", function () {
           ...(args.returnsecret ? { extendedspendingkey: APP_SPENDING_KEY } : {}),
         };
       },
-    }, { loginConsentUi: { beginCallerDetail: () => null } });
+    }, { genericRequestUi: { beginCallerDetail: () => claim } });
     api.native.verusid.generic.encrypt_app_encryption_response = async (coin, detail, identity, zaddress) => {
       sealedTo.push({ identity, zaddress, hasSpendingKey: detail.extendedSpendingKey != null });
       return SEALED;
@@ -219,7 +242,7 @@ describe("app keys only leave Desktop sealed", function () {
     return { posts, sealedTo };
   };
   const ROUTE = "/native/verusid/generic/execute_app_encryption_request";
-  const body = (detailJSON) => ({ chainTicker: CHAIN, detailJSON, fromID: USER_ID, toID: APP_ID });
+  const body = (detailJSON) => ({ chainTicker: CHAIN, detailJSON, fromID: NATIVE_USER, toID: APP_ID });
 
   it("seals the keys to the request's own address and returns only the sealed data", async function () {
     const { posts, sealedTo } = createApi();
@@ -228,7 +251,7 @@ describe("app keys only leave Desktop sealed", function () {
 
     assert.deepStrictEqual(result, { msg: "success", result: SEALED });
     assert.deepStrictEqual(sealedTo, [
-      { identity: USER_ID, zaddress: SEAL_ADDRESS.toAddressString(), hasSpendingKey: true },
+      { identity: NATIVE_USER, zaddress: SEAL_ADDRESS.toAddressString(), hasSpendingKey: true },
     ]);
     assert.doesNotMatch(JSON.stringify(result), /secret-extended-key|zxviewtestsapling/);
   });
@@ -248,14 +271,18 @@ describe("app keys only leave Desktop sealed", function () {
     assert.strictEqual(sealedTo.length, 0);
   });
 
-  it("refuses a request with no address to seal the keys to", async function () {
-    const { posts, sealedTo } = createApi();
+  it("refuses a request with no address to seal the keys to when it opens", function () {
+    const { assertSupportedRequest } = require("../routes/api/utils/genericRequest");
+    const request = signed([
+      new AuthenticationRequestOrdinalVDXFObject({
+        data: new AuthenticationRequestDetails({ requestID: CompactIAddressObject.fromAddress(APP_ID) }),
+      }),
+      new AppEncryptionRequestOrdinalVDXFObject({
+        data: AppEncryptionRequestDetails.fromJson(appKeysJson({ seal: false })),
+      }),
+    ]);
 
-    const result = await callRoute(posts, ROUTE, body(appKeysJson({ seal: false })), CONSENT_HEADER);
-
-    assert.strictEqual(result.msg, "error");
-    assert.match(result.result, /must specify encryptResponseToAddress/);
-    assert.strictEqual(sealedTo.length, 0);
+    assert.throws(() => assertSupportedRequest(request), /must specify encryptResponseToAddress/);
   });
 });
 
@@ -497,7 +524,7 @@ describe("identity update requests keep Desktop able to sign", function () {
 
     assert.deepStrictEqual(
       logOptions.map(([call]) => call),
-      ["sign_data", "get_vdxf_id", "update_identity", "sign_data", "get_vdxf_id", "update_identity", "update_identity"]
+      ["get_vdxf_id", "sign_data", "update_identity", "get_vdxf_id", "sign_data", "update_identity", "update_identity"]
     );
     for (const [call, options] of logOptions) {
       assert.deepStrictEqual(options, { redactLogs: true }, call);
@@ -730,10 +757,11 @@ describe("saved credentials", function () {
   const createApi = (pendingScopes) => {
     const reads = [];
     const recorded = [];
-    const { api, posts } = load("../routes/api/native/credentials/getCredentials", {}, {
-      loginConsentUi: {
+    const { api, posts } = load("../routes/api/native/verusid/generic/UserData/getCredentials", {}, {
+      genericRequestUi: {
         hasPendingCredentialScope: (scope) => pendingScopes.includes(scope),
         pendingCredentialKeys: () => [IDENTITY_CREDENTIAL_PLAINLOGIN.vdxfid],
+        pendingCredentialRequest: () => new GenericRequest({ details: [] }),
         recordCredentials: (scope, address, credentials) => recorded.push({ scope, address, credentials }),
       },
     });
@@ -786,13 +814,15 @@ describe("fee previews", function () {
     const routes = new Map();
     const api = {
       native: { verusid: { generic: {}, identity: {} } },
-      loginConsentUi: { hasPendingDetail: () => pending },
+      genericRequestUi: {
+        pendingRequestOf: () => (pending ? new GenericRequest({ details: [] }) : null),
+      },
       setPost(url, handler) {
         routes.set(url, handler);
       },
     };
     require("../routes/api/native/verusid/identity/executeIdentityUpdateRequest")(api);
-    require("../routes/api/native/verusid/generic/claimSpendableKey").default(api);
+    require("../routes/api/native/verusid/generic/SpendableKeys/claimSpendableKey").default(api);
     api.native.verusid.identity.preview_identity_update_request = async () => ({ fees: null, label: "fee" });
     api.native.verusid.generic.preview_spendable_key_claim = async () => ({ fees: null, label: "fee" });
     return (url, body, appId) =>

@@ -118,7 +118,7 @@ describe("security dependency compatibility", () => {
   });
 
   it("preserves the system information calls used by diagnostics", async () => {
-    assert.strictEqual(systeminformation.version(), "5.31.7");
+    assert.strictEqual(systeminformation.version(), "5.33.33");
 
     const staticData = await systeminformation.getStaticData();
     assert.ok(staticData && typeof staticData === "object");

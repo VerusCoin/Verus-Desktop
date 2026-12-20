@@ -6,19 +6,24 @@ const BN = require("bn.js");
 const {
   AppEncryptionRequestDetails,
   AppEncryptionRequestOrdinalVDXFObject,
+  AuthenticationRequestDetails,
+  AuthenticationRequestOrdinalVDXFObject,
   CompactIAddressObject,
   GENERIC_REQUEST_DEEPLINK_VDXF_KEY,
   GenericRequest,
   SaplingExtendedViewingKey,
   SaplingPaymentAddress,
+  toIAddress,
+  VerifiableSignatureData,
 } = require("verus-typescript-primitives");
-const { ROOT_SYSTEM_NAME } = require("../routes/api/utils/constants/dev_options");
+const { ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME } = require("../routes/api/utils/constants/dev_options");
 
 const ROUTE = "/native/verusid/generic/execute_app_encryption_request";
 const CONSENT = { app_id: "VERUS_LOGIN_CONSENT_UI", builtin: true };
 const APP = "i5f5njYtso65186mo5WHMkRme9YG6hrZE2";
 const OTHER_APP = "iJhCezBExJHvtyH3fGhNnt2NhU4Ztkf2yq";
-const USER = "i4nYsQLPqovvcLkuSisCcaFnvTsnEWJYD3";
+const USER_NAME = `user.${ROOT_SYSTEM_NAME}@`;
+const USER = toIAddress(USER_NAME, ROOT_SYSTEM_NAME);
 
 const viewingKey = new SaplingExtendedViewingKey();
 viewingKey.fromBuffer(Buffer.alloc(169, 7));
@@ -66,32 +71,45 @@ const openAppKeysRequest = async () => {
         provision: {},
         generic: { encrypt_app_encryption_response: async () => "sealed" },
       },
-      get_identity: async () => ({ identity: { privateaddress: "zs1user" } }),
+      get_identity: async () => ({
+        fullyqualifiedname: USER_NAME,
+        identity: { privateaddress: "zs1user", systemid: ROOT_SYSTEM_ID, identityaddress: USER },
+      }),
       z_get_encryption_address: async (coin, params) => {
         derivedFor.push(params.toid);
         return derivedKeys;
       },
     },
   };
-  require("../routes/api/plugin/builtin/loginconsentui")(api, {
+  require("./loadConsentUi")(api, {
     httpClient: { async post() {} },
     shell: { async openExternal() {} },
   });
-  require("../routes/api/native/verusid/generic/executeAppEncryptionRequest").default(api);
+  require("../routes/api/native/verusid/generic/AppEncryption/executeAppEncryptionRequest").default(api);
 
   const request = new GenericRequest({
-    details: [new AppEncryptionRequestOrdinalVDXFObject({ data: detail })],
-    appOrDelegatorID: CompactIAddressObject.fromAddress(APP),
+    details: [
+      new AuthenticationRequestOrdinalVDXFObject({
+        data: new AuthenticationRequestDetails({ requestID: CompactIAddressObject.fromAddress(APP) }),
+      }),
+      new AppEncryptionRequestOrdinalVDXFObject({ data: detail }),
+    ],
+    signature: new VerifiableSignatureData({
+      version: VerifiableSignatureData.DEFAULT_VERSION,
+      systemID: CompactIAddressObject.fromAddress(ROOT_SYSTEM_ID),
+      identityID: CompactIAddressObject.fromAddress(APP),
+      signatureAsVch: Buffer.alloc(65, 1),
+    }),
     flags: GenericRequest.BASE_FLAGS.or(GenericRequest.FLAG_IS_TESTNET),
   });
-  api.loginConsentUi
-    .deeplink(
+  api
+    .openDeeplink(
       { id: GENERIC_REQUEST_DEEPLINK_VDXF_KEY.vdxfid, data: request.toBuffer().toString("hex") },
       { id: "VERUS_DESKTOP_MAIN", search_builtin: true }
     )
     .catch(() => {});
   await new Promise((resolve) => setImmediate(resolve));
-  api.loginConsentUi.confirmGenericRequestSignature(ROOT_SYSTEM_NAME, request);
+  api.genericRequestUi.confirmGenericRequestSignature(request);
 
   const derive = async (toID) => {
     let sent;
@@ -145,9 +163,9 @@ describe("app keys are only derived for the request's own app", function () {
     const { api } = await openAppKeysRequest();
 
     assert.throws(
-      () => api.loginConsentUi.beginPendingDetail("app-encryption", detail.toJson(), USER, OTHER_APP),
+      () => api.genericRequestUi.beginPendingDetail("app-encryption", detail.toJson(), USER, OTHER_APP),
       /App keys are only derived for the app this request is from\./
     );
-    api.loginConsentUi.beginPendingDetail("app-encryption", detail.toJson(), USER, APP).consume();
+    api.genericRequestUi.beginPendingDetail("app-encryption", detail.toJson(), USER, APP).consume();
   });
 });
