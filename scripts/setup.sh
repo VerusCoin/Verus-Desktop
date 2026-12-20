@@ -10,10 +10,9 @@ source ${FULL_PATH}/directories.sh
 (
   echo ""
   echo "Installing dependencies for Verus-Desktop-GUI..."
-  source ${FULL_PATH}/setup-node.sh
   export NODE_OPTIONS=--openssl-legacy-provider
   cd ${GUI_DIR}
-  yarn install
+  pnpm install --frozen-lockfile
 )
 
 # Check if the login consent client exists and install dependencies if possible

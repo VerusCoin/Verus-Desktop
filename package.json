@@ -135,7 +135,7 @@
       "!gui/Verus-Desktop-GUI/react/__tests__${/*}",
       "!gui/Verus-Desktop-GUI/react/test${/*}",
       "!gui/Verus-Desktop-GUI/react/patches${/*}",
-      "!gui/Verus-Desktop-GUI/react/{babel.config.js,build-win.bat,clear-folder.js,image-resize.sh,jest.config.js,protractor.conf.js,webpack.config.js,yarn.lock,README.md}"
+      "!gui/Verus-Desktop-GUI/react/{babel.config.js,build-win.bat,clear-folder.js,image-resize.sh,jest.config.js,protractor.conf.js,webpack.config.js,pnpm-lock.yaml,pnpm-workspace.yaml,README.md}"
     ],
     "npmRebuild": false,
     "includePdb": false,

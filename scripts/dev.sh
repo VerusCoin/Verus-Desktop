@@ -31,10 +31,9 @@ trap cleanup EXIT INT TERM
 (
   echo ""
   echo "Starting Verus-Desktop-GUI..."
-  source ${FULL_PATH}/setup-node.sh
   export NODE_OPTIONS=--openssl-legacy-provider
   cd ${GUI_DIR}
-  yarn start-no-dashboard
+  pnpm run start-no-dashboard
 ) &
 
 # Check if the login consent client exists and start it if possible

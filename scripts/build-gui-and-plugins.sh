@@ -8,10 +8,9 @@ source ${FULL_PATH}/directories.sh
 (
   echo ""
   echo "Building Verus-Desktop-GUI..."
-  source ${FULL_PATH}/setup-node.sh
   export NODE_OPTIONS=--openssl-legacy-provider
   cd ${GUI_DIR}
-  yarn build
+  pnpm run build
 )
 
 # Build and copy the login consent client if it exists
