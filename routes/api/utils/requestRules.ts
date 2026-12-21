@@ -1,4 +1,5 @@
 import {
+  AppAuthorizationRequestDetails,
   AppAuthorizationRequestOrdinalVDXFObject,
   AppEncryptionRequestDetails,
   AppEncryptionRequestOrdinalVDXFObject,
@@ -250,15 +251,21 @@ const assertProvisionIdentityDetail: DetailRule = detail => {
 const assertSpendableKeyDetail: DetailRule = detail =>
   assertSpendableKeyFormat((detail as SpendableKeyDetailsOrdinalVDXFObject).data);
 
+export const requiresSharedStorage = (request: GenericRequest): boolean =>
+  request.details.some(
+    detail =>
+      detail instanceof AppAuthorizationRequestOrdinalVDXFObject &&
+      !detail.data.flags.and(AppAuthorizationRequestDetails.FLAG_REQUIRES_SHARED_STORAGE).isZero()
+  );
+
 const assertAppAuthorizationDetail: DetailRule = (_detail, request) => {
   const {authorization} = validateAppAuthorizationRequest(request, {
     maxRequestBytes: MAX_APP_AUTHORIZATION_REQUEST_BYTES,
     maxGiftBytes: MAX_APP_AUTHORIZATION_GIFT_BYTES,
   });
-  if (!authorization.flags.isZero()) {
-    throw new Error(
-      'Gifts, offered identities and shared storage are not supported by Verus Desktop yet.'
-    );
+  const supported = AppAuthorizationRequestDetails.FLAG_REQUIRES_SHARED_STORAGE;
+  if (!authorization.flags.eq(authorization.flags.and(supported))) {
+    throw new Error('Gifts and offered identities are not supported by Verus Desktop yet.');
   }
 };
 

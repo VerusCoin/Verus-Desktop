@@ -5,6 +5,7 @@ import {BrowserWindow, shell} from 'electron';
 import {GenericRequest, LoginConsentProvisioningRequest} from 'verus-typescript-primitives';
 
 import {pushMessage} from '../../../ipc/ipc';
+import {StorageIdentity} from '../../utils/appAuthorization';
 import {
   CALLBACK_MAX_BYTES,
   createWebhookRequestConfig,
@@ -121,6 +122,7 @@ export interface PendingEntry {
   answers?: Map<string, unknown>;
   credentials?: Map<string, string[]>;
   identity?: string;
+  storageIdentities?: StorageIdentity[];
   inFlight: boolean;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   window: any;

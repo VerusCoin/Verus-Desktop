@@ -7,7 +7,6 @@ import {
 } from 'verus-typescript-primitives';
 import {
   hasAppAuthorizationRequest,
-  requestsStorageIdentities,
   validateAuthenticationRecipient,
   VerusIdInterface,
 } from 'verusid-ts-client';
@@ -55,10 +54,6 @@ export const assertSupportedRequest = (request: GenericRequest): void => {
 
   if (request.hasDelegatorSystemID()) {
     throw new Error('Apps on another chain are not supported by Verus Desktop yet.');
-  }
-
-  if (requestsStorageIdentities(request)) {
-    throw new Error('Storage sign-ins are not supported by Verus Desktop yet.');
   }
 
   assertSupportedDetailTypes(request);

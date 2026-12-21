@@ -25,7 +25,7 @@ import {
   UserDataRequestOrdinalVDXFObject,
   VdxfUniValue,
 } from 'verus-typescript-primitives';
-import {hasAppAuthorizationRequest} from 'verusid-ts-client';
+import {hasAppAuthorizationRequest, requestsStorageIdentities} from 'verusid-ts-client';
 
 import {namedSigners, requestHashOf} from './genericRequest';
 
@@ -59,6 +59,30 @@ const plainDescriptor = (values: Array<{[key: string]: unknown}>) =>
   new DataDescriptor({
     version: DataDescriptor.DEFAULT_VERSION,
     objectdata: new VdxfUniValue({values} as never).toBuffer(),
+  });
+
+export const storageIdentitiesIn = (given: OrdinalVDXFObject | undefined) => {
+  if (given instanceof AppAuthorizationResponseOrdinalVDXFObject) {
+    return given.data.storageIDs?.map(({storageID, systemID}) => ({
+      identityID: storageID.toIAddress(),
+      systemID: systemID?.toIAddress() ?? ROOT_SYSTEM_ID,
+    }));
+  }
+
+  return given instanceof AuthenticationResponseOrdinalVDXFObject &&
+    given.data.hasStorageIdentities()
+    ? given.data.storageIdentities
+    : undefined;
+};
+
+const approvalAnswer = (storageIDs: string[] = []) =>
+  new AppAuthorizationResponseOrdinalVDXFObject({
+    data: new AppAuthorizationResponseDetails({
+      outcome: AppAuthorizationOutcome.SUCCESS,
+      ...(storageIDs.length > 0
+        ? {storageIDs: storageIDs.map(id => ({storageID: CompactIAddressObject.fromAddress(id)}))}
+        : {}),
+    }),
   });
 
 const credentialAnswer = (
@@ -123,20 +147,23 @@ export const assertResponseAnswersRequest = (
   for (const detail of request.details) {
     if (detail instanceof AuthenticationRequestOrdinalVDXFObject) {
       if (hasAppKeys || handshake) continue;
+      const storageIdentities = requestsStorageIdentities(request)
+        ? (storageIdentitiesIn(given[next]) ?? fail())
+        : undefined;
       expect(
         new AuthenticationResponseOrdinalVDXFObject({
           data: new AuthenticationResponseDetails({
             requestID: request.requestID ? request.requestID : detail.data.requestID,
+            ...(storageIdentities ? {storageIdentities} : {}),
           }),
         })
       );
     } else if (detail instanceof AppAuthorizationRequestOrdinalVDXFObject) {
-      if (answerOf('app-authorization', requestHashOf(request).toString('hex')) == null) fail();
-      expect(
-        new AppAuthorizationResponseOrdinalVDXFObject({
-          data: new AppAuthorizationResponseDetails({outcome: AppAuthorizationOutcome.SUCCESS}),
-        })
-      );
+      const approval = answerOf('app-authorization', requestHashOf(request).toString('hex')) as
+        | {storageIDs?: string[]}
+        | undefined;
+      if (approval == null) fail();
+      expect(approvalAnswer(approval?.storageIDs));
     } else if (detail instanceof AppEncryptionRequestOrdinalVDXFObject) {
       const sealed = answerOf('app-encryption', detail.data.toJson());
       if (sealed == null) fail();

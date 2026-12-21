@@ -1,7 +1,9 @@
 import {
   AuthorizationCredential,
+  AuthorizationStorageBindingCredential,
   DATA_TYPE_OBJECT_CREDENTIAL,
   deriveAppAuthorizationGrantID,
+  deriveAppAuthorizationStorageManifest,
   GenericRequest,
   IDENTITY_CREDENTIAL,
   IdentityUpdateRequestDetails,
@@ -9,9 +11,22 @@ import {
 
 import {appAuthorizationChecks} from '../../../../utils/appAuthorization';
 import {consentRoute, withClaim} from '../../../../utils/consentRoute';
+import {requiresSharedStorage} from '../../../../utils/requestRules';
+import {identityUpdatesFees, sendIdentityUpdates} from '../networkFees';
+
+import {storageApproval} from './storageApproval';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {ROOT_SYSTEM_ID} = require('../../../../utils/constants/dev_options');
+
+const storageIDsOf = (given: unknown): string[] => {
+  if (given == null) return [];
+  if (!Array.isArray(given) || given.some(id => typeof id !== 'string')) {
+    throw new Error('Storage identities must be a list of identity addresses.');
+  }
+
+  return given;
+};
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default (api: any) => {
@@ -23,69 +38,116 @@ export default (api: any) => {
     currentApproval,
     answerers,
     pendingChangesOf,
+    storageIdentitiesOf,
   } = appAuthorizationChecks(api);
+  const {candidatesOf, planOf} = storageApproval(api);
 
-  const approvalUpdate = async (coin: string, request: GenericRequest, identityID: string) => {
+  const approvalStateOf = async (coin: string, request: GenericRequest, identityID: string) => {
     await assertHandshakeAdmitted(request);
     const user = await assertUserMayAct(coin, request, identityID);
-
     const {delegate, current} = await delegateOf(request);
     const appID = request.appOrDelegatorID!.toIAddress();
+
     const [existing, pending] = await Promise.all([
       currentApproval(coin, request, identityID),
       pendingChangesOf(coin, identityID, appID, delegate.identityID),
     ]);
-
     if (pending.removed) {
       throw new Error(
         'Removing this app is waiting for confirmation. Try again after the next block.'
       );
     }
-    if (existing != null) return {grantID: existing.record.data.grantID, detail: null};
-    if (pending.added) {
+    if (existing == null && pending.added) {
       throw new Error('This approval is waiting for confirmation. Try again after the next block.');
     }
-    const app = await revisionOf(appID);
 
+    return {user, delegate, current, appID, existing};
+  };
+
+  type ApprovalState = Awaited<ReturnType<typeof approvalStateOf>>;
+
+  const approvalUpdatesOf = async (
+    coin: string,
+    request: GenericRequest,
+    {user, delegate, current, appID}: ApprovalState,
+    selected: string[]
+  ) => {
+    const identityID = user.identity.identityaddress;
+    const {storageIDs, updates} = await planOf(coin, request, user, selected);
+    const app = await revisionOf(appID);
+    const grantID = deriveAppAuthorizationGrantID(
+      {systemID: ROOT_SYSTEM_ID, identityID},
+      delegate,
+      appID,
+      request.getRawDataSha256().toString('hex'),
+      request.getDelegatorSystemID()
+    );
+
+    const bindings = storageIDs.map(
+      (storageID, relationshipIndex) =>
+        new AuthorizationStorageBindingCredential({
+          version: AuthorizationStorageBindingCredential.VERSION_CURRENT,
+          grantID,
+          relationshipIndex,
+          storageID,
+        })
+    );
     const record = new AuthorizationCredential({
       version: AuthorizationCredential.VERSION_CURRENT,
-      flags: AuthorizationCredential.FLAGS_NONE,
-      grantID: deriveAppAuthorizationGrantID(
-        {systemID: ROOT_SYSTEM_ID, identityID},
-        delegate,
-        appID,
-        request.getRawDataSha256().toString('hex'),
-        request.getDelegatorSystemID()
-      ),
+      flags:
+        bindings.length > 0
+          ? AuthorizationCredential.FLAG_CONTAINS_STORAGE_BINDINGS
+          : AuthorizationCredential.FLAGS_NONE,
+      grantID,
       delegateRevision: {txid: current.txid, vout: current.vout},
       delegatorRevision: {txid: app.txid, vout: app.vout},
+      ...(bindings.length > 0
+        ? {storageManifestHash: deriveAppAuthorizationStorageManifest(bindings, ROOT_SYSTEM_ID)}
+        : {}),
     });
 
+    const detail = IdentityUpdateRequestDetails.fromCLIJson({
+      name: user.identity.name,
+      parent: user.identity.parent,
+      contentmultimap: {
+        [IDENTITY_CREDENTIAL.vdxfid]: [record, ...bindings].map(item => ({
+          [DATA_TYPE_OBJECT_CREDENTIAL.vdxfid]: item.toCredential().toJson(),
+        })),
+      },
+    } as Parameters<typeof IdentityUpdateRequestDetails.fromCLIJson>[0]);
+
     return {
-      grantID: record.data.grantID,
-      detail: IdentityUpdateRequestDetails.fromCLIJson({
-        name: user.identity.name,
-        parent: user.identity.parent,
-        contentmultimap: {
-          [IDENTITY_CREDENTIAL.vdxfid]: [
-            {[DATA_TYPE_OBJECT_CREDENTIAL.vdxfid]: record.toCredential().toJson()},
-          ],
-        },
-      } as Parameters<typeof IdentityUpdateRequestDetails.fromCLIJson>[0]),
+      grantID,
+      storageIDs,
+      updates: [
+        ...updates,
+        await api.native.verusid.identity.prepare_identity_update_request(coin, detail, true),
+      ],
     };
   };
+
+  const approvedAnswer = ({existing}: ApprovalState) => ({
+    grantID: existing!.record.data.grantID,
+    txid: null,
+    storageIDs: existing!.storageIdentities.map(storage => storage.identityID),
+  });
 
   api.native.verusid.generic.preview_app_authorization = async (
     coin: string,
     request: GenericRequest,
-    identityID: string
+    identityID: string,
+    selected: string[] = []
   ) => {
-    const {detail} = await approvalUpdate(coin, request, identityID);
-    if (detail == null) return {approved: true};
+    const state = await approvalStateOf(coin, request, identityID);
+    if (state.existing != null) return {approved: true};
+    if (selected.length === 0 && requiresSharedStorage(request)) return {approved: false};
+
+    const {updates} = await approvalUpdatesOf(coin, request, state, selected);
 
     return {
       approved: false,
-      ...(await api.native.verusid.identity.preview_identity_update_request(coin, detail, true)),
+      storageUpdates: updates.length - 1,
+      ...(await identityUpdatesFees(api, coin, updates)).summary,
     };
   };
 
@@ -93,19 +155,22 @@ export default (api: any) => {
     coin: string,
     request: GenericRequest,
     identityID: string,
-    approvedNetworkFee: unknown
+    approvedNetworkFee: unknown,
+    selected: string[] = []
   ) => {
-    const {detail, grantID} = await approvalUpdate(coin, request, identityID);
-    if (detail == null) return {grantID, txid: null};
+    const state = await approvalStateOf(coin, request, identityID);
+    if (state.existing != null) return approvedAnswer(state);
 
-    const {txid} = await api.native.verusid.identity.execute_identity_update_request(
+    const {grantID, storageIDs, updates} = await approvalUpdatesOf(coin, request, state, selected);
+    const txid = await sendIdentityUpdates(
+      api,
       coin,
-      detail,
+      updates,
       approvedNetworkFee,
-      true
+      'The network fee changed. Review the update again.'
     );
 
-    return {grantID, txid};
+    return {grantID, txid, storageIDs};
   };
 
   const pendingApprovalRequest = (requestHash: unknown): GenericRequest => {
@@ -138,21 +203,49 @@ export default (api: any) => {
 
   consentRoute(
     api,
+    '/native/verusid/generic/storage_identities',
+    {subject: 'app authorization'},
+    ({chainTicker, requestHash, identityID}) => {
+      if (typeof identityID !== 'string') throw new Error('Choose the identity to sign in with.');
+
+      return storageIdentitiesOf(
+        chainTicker,
+        api.genericRequestUi.pendingRequestByHash(requestHash),
+        identityID
+      );
+    }
+  );
+
+  consentRoute(
+    api,
     '/native/verusid/generic/preview_app_authorization',
     {subject: 'app authorization'},
-    ({chainTicker, requestHash, identity}) =>
+    ({chainTicker, requestHash, identity, storageIDs}) =>
       api.native.verusid.generic.preview_app_authorization(
         chainTicker,
         pendingApprovalRequest(requestHash),
-        identity
+        identity,
+        storageIDsOf(storageIDs)
       )
+  );
+
+  consentRoute(
+    api,
+    '/native/verusid/generic/storage_candidates',
+    {subject: 'app authorization'},
+    async ({chainTicker, requestHash, identity}) => {
+      const request = pendingApprovalRequest(requestHash);
+      await assertUserMayAct(chainTicker, request, identity);
+
+      return candidatesOf(chainTicker, request, identity);
+    }
   );
 
   consentRoute(
     api,
     '/native/verusid/generic/approve_app_authorization',
     {subject: 'app authorization'},
-    ({chainTicker, requestHash, identity, networkFee}, req) =>
+    ({chainTicker, requestHash, identity, networkFee, storageIDs}, req) =>
       withClaim(
         () =>
           api.genericRequestUi.beginCallerDetail(req, 'app-authorization', requestHash, identity),
@@ -161,7 +254,8 @@ export default (api: any) => {
             chainTicker,
             claim.request,
             identity,
-            networkFee
+            networkFee,
+            storageIDsOf(storageIDs)
           )
       )
   );
@@ -175,10 +269,12 @@ export default (api: any) => {
         () =>
           api.genericRequestUi.beginCallerDetail(req, 'app-authorization', requestHash, identity),
         async (claim: {request: GenericRequest}) => {
-          const {detail, grantID} = await approvalUpdate(chainTicker, claim.request, identity);
-          if (detail != null) throw new Error('This identity has not approved this delegate yet.');
+          const state = await approvalStateOf(chainTicker, claim.request, identity);
+          if (state.existing == null) {
+            throw new Error('This identity has not approved this delegate yet.');
+          }
 
-          return {grantID, txid: null};
+          return approvedAnswer(state);
         }
       )
   );

@@ -1,16 +1,32 @@
-import {
-  ContentMultiMapRemove,
-  ContentMultiMapRemoveKey,
-  IdentityUpdateRequestDetails,
-} from 'verus-typescript-primitives';
+import {ContentMultiMapRemove, ContentMultiMapRemoveKey} from 'verus-typescript-primitives';
 
 import {appAuthorizationChecks} from '../../../../utils/appAuthorization';
 import {mainRoute, messageOf} from '../../../../utils/consentRoute';
 import {assertWalletCanSign} from '../../../../utils/genericRequest';
-import {identityUpdateFeeSats, summarizeNetworkFees} from '../networkFees';
+import {identityUpdatesFees, sendIdentityUpdates} from '../networkFees';
+
+import {grantIDOf, updateOf} from './storageApproval';
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const {ROOT_SYSTEM_ID} = require('../../../../utils/constants/dev_options');
 
 interface WalletIdentity {
   identity: {identityaddress: string; name: string; privateaddress?: string};
+}
+
+interface StorageName {
+  identityID: string;
+  name: string;
+}
+
+interface SharedStorage extends StorageName {
+  apps: string[];
+}
+
+interface RemovalTarget {
+  appID?: unknown;
+  delegateID?: unknown;
+  storageID?: unknown;
 }
 
 interface ConnectedApp {
@@ -18,6 +34,7 @@ interface ConnectedApp {
   appName: string;
   delegateID: string;
   delegateName: string;
+  storage: StorageName[];
 }
 
 const nameOf = (revision: unknown, identityID: string): string =>
@@ -25,11 +42,54 @@ const nameOf = (revision: unknown, identityID: string): string =>
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default (api: any) => {
-  const {connectionsOf, pendingChangesOf} = appAuthorizationChecks(api);
+  const {connectionsOf, pendingChangesOf, revisionOf, walletKeysOf} = appAuthorizationChecks(api);
+
+  const storageNameOf = async (identityID: string): Promise<StorageName> => {
+    try {
+      return {identityID, name: nameOf(await revisionOf(identityID), identityID)};
+    } catch {
+      return {identityID, name: identityID};
+    }
+  };
+
+  const storageUpdateOf = async (
+    coin: string,
+    storageID: string,
+    systemID?: string
+  ): Promise<object | null> => {
+    if ((systemID ?? ROOT_SYSTEM_ID) !== ROOT_SYSTEM_ID) {
+      throw new Error(
+        `${storageID} is on another chain, so Verus Desktop cannot remove app access to it. ` +
+          'Take it back in Verus Mobile.'
+      );
+    }
+
+    const current = await api.native.callDaemon(coin, 'getidentity', [storageID, -1]);
+    if (!current?.identity) throw new Error(`No identity found for ${storageID}.`);
+
+    const keys: string[] = current.identity.primaryaddresses ?? [];
+    const held = await walletKeysOf(coin, current);
+    const walletKeys = keys.filter(key => held.has(key));
+    if (walletKeys.length === keys.length) return null;
+
+    if (
+      current.status !== 'active' ||
+      walletKeys.length === 0 ||
+      walletKeys.length < current.identity.minimumsignatures
+    ) {
+      throw new Error(
+        `This wallet cannot update ${storageID} with its own keys, so app access to it cannot ` +
+          'be removed here. Use the identity’s revoke/recover controls to restore it.'
+      );
+    }
+
+    return updateOf(current.identity, {primaryaddresses: walletKeys});
+  };
 
   const connectedAppsOf = async (coin: string, identityID: string) => {
-    const {grants, unreadable} = await connectionsOf(coin, identityID);
+    const {grants, bindings, unreadable} = await connectionsOf(coin, identityID);
     const apps = new Map<string, ConnectedApp>();
+    const appNames = new Map<string, string>();
     const problems: string[] = [];
 
     if (unreadable.length) {
@@ -40,7 +100,7 @@ export default (api: any) => {
       );
     }
 
-    for (const {identities} of grants) {
+    for (const {entry, identities} of grants) {
       if (identities == null) {
         problems.push(
           'An app approval’s identity history could not be loaded. ' +
@@ -49,25 +109,53 @@ export default (api: any) => {
         continue;
       }
 
-      apps.set(`${identities.appID}:${identities.delegateID}`, {
+      const key = `${identities.appID}:${identities.delegateID}`;
+      const storage = new Map(
+        (apps.get(key)?.storage ?? []).map(listed => [listed.identityID, listed])
+      );
+      for (const binding of bindings) {
+        const storageID = binding.record.data.storageID;
+        if (grantIDOf(binding) !== grantIDOf(entry) || storage.has(storageID)) continue;
+
+        storage.set(storageID, await storageNameOf(storageID));
+      }
+
+      const appName = nameOf(identities.delegator, identities.appID);
+      appNames.set(grantIDOf(entry), appName);
+      apps.set(key, {
         appID: identities.appID,
-        appName: nameOf(identities.delegator, identities.appID),
+        appName,
         delegateID: identities.delegateID,
         delegateName: nameOf(identities.delegate, identities.delegateID),
+        storage: Array.from(storage.values()),
       });
     }
 
-    return {apps: Array.from(apps.values()), problems: Array.from(new Set(problems))};
+    const storage = new Map<string, SharedStorage>();
+    for (const binding of bindings) {
+      const storageID = binding.record.data.storageID;
+      const shared = storage.get(storageID) ?? {...(await storageNameOf(storageID)), apps: []};
+      const appName = appNames.get(grantIDOf(binding));
+      if (appName != null && !shared.apps.includes(appName)) shared.apps.push(appName);
+      storage.set(storageID, shared);
+    }
+
+    return {
+      apps: Array.from(apps.values()),
+      storage: Array.from(storage.values()),
+      problems: Array.from(new Set(problems)),
+    };
   };
 
   const removalOf = async (
     coin: string,
     identityID: unknown,
-    appID: unknown,
-    delegateID: unknown
+    {appID, delegateID, storageID}: RemovalTarget
   ) => {
-    if ([identityID, appID, delegateID].some(value => typeof value !== 'string')) {
-      throw new Error('Choose the app to remove.');
+    const byStorage = storageID != null;
+    const named = byStorage ? [identityID, storageID] : [identityID, appID, delegateID];
+    if (named.some(value => typeof value !== 'string')) {
+      throw new Error(byStorage ? 'Choose the storage to take back.' : 'Choose the app to remove.');
     }
 
     const identity = await api.native.get_identity(coin, identityID);
@@ -75,45 +163,60 @@ export default (api: any) => {
     assertWalletCanSign(identity);
 
     const userID = identity.identity.identityaddress;
-    if ((await pendingChangesOf(coin, userID, appID as string, delegateID as string)).removed) {
-      throw new Error('Removing this app is already waiting for confirmation.');
-    }
+    const {grants, bindings} = await connectionsOf(coin, userID);
+    const taken = bindings.filter(binding => binding.record.data.storageID === storageID);
 
-    const {grants} = await connectionsOf(coin, userID);
-    const removals = new Map<string, ContentMultiMapRemove>();
-
-    for (const {entry, identities} of grants) {
-      if (identities?.appID !== appID || identities.delegateID !== delegateID) continue;
-
-      const {outerKey, storedValue} = entry.source;
-      removals.set(
-        `${outerKey}:${storedValue.toString('hex')}`,
-        ContentMultiMapRemove.removeStoredValue(outerKey, storedValue)
+    const removalPending = byStorage
+      ? taken.length > 0 &&
+        !(await connectionsOf(coin, userID, true)).bindings.some(
+          binding => binding.record.data.storageID === storageID
+        )
+      : (await pendingChangesOf(coin, userID, appID as string, delegateID as string)).removed;
+    if (removalPending) {
+      throw new Error(
+        byStorage
+          ? 'Removing app access to this storage is already waiting for confirmation.'
+          : 'Removing this app is already waiting for confirmation.'
       );
     }
 
-    if (removals.size === 0) return null;
+    const revoked = new Set(
+      byStorage
+        ? taken.map(grantIDOf)
+        : grants
+            .filter(
+              ({identities}) => identities?.appID === appID && identities.delegateID === delegateID
+            )
+            .map(({entry}) => grantIDOf(entry))
+    );
+    const entries = [
+      ...grants.map(grant => grant.entry).filter(entry => revoked.has(grantIDOf(entry))),
+      ...taken,
+    ];
+    if (entries.length === 0) return null;
 
-    const detail = IdentityUpdateRequestDetails.fromCLIJson({
-      name: identity.identity.name,
-      parent: identity.identity.parent,
-      contentmultimap: {
-        [ContentMultiMapRemoveKey.vdxfid]: Array.from(removals.values()).map(removal => ({
-          [ContentMultiMapRemoveKey.vdxfid]: removal.toJson(),
-        })),
-      },
-    } as Parameters<typeof IdentityUpdateRequestDetails.fromCLIJson>[0]);
-    detail.identity.name = detail.identity.name + '@';
+    const removals = new Map<string, ContentMultiMapRemove>();
+    for (const {source} of entries) {
+      removals.set(
+        `${source.outerKey}:${source.storedValue.toString('hex')}`,
+        ContentMultiMapRemove.removeStoredValue(source.outerKey, source.storedValue)
+      );
+    }
 
-    return detail.toCLIJson();
-  };
+    const storageUpdate = byStorage
+      ? await storageUpdateOf(coin, storageID as string, taken[0].record.data.storageSystemID)
+      : null;
 
-  const networkFeeOf = async (coin: string, jsonidentity: object) => {
-    const feeSats = await identityUpdateFeeSats(api, coin, jsonidentity);
-    const summary = await summarizeNetworkFees(api, coin, feeSats);
-    const feeOffer = feeSats == null ? undefined : summary.fees?.[0]?.amount;
-
-    return {summary, feeOffer: feeOffer == null ? undefined : Number(feeOffer)};
+    return [
+      ...(storageUpdate == null ? [] : [storageUpdate]),
+      updateOf(identity.identity, {
+        contentmultimap: {
+          [ContentMultiMapRemoveKey.vdxfid]: Array.from(removals.values()).map(removal => ({
+            [ContentMultiMapRemoveKey.vdxfid]: removal.toJson(),
+          })),
+        },
+      }),
+    ];
   };
 
   mainRoute(
@@ -139,6 +242,7 @@ export default (api: any) => {
                 identityID: identity.identityaddress,
                 name: identity.name,
                 apps: [],
+                storage: [],
                 problems: [
                   `${messageOf(e) || 'Unable to read app access.'} Its approvals are not shown.`,
                 ],
@@ -150,7 +254,7 @@ export default (api: any) => {
       return {
         chainTicker,
         identities: identities.filter(
-          ({apps, problems}) => apps.length > 0 || problems.length > 0
+          ({apps, storage, problems}) => apps.length + storage.length + problems.length > 0
         ),
       };
     }
@@ -160,11 +264,15 @@ export default (api: any) => {
     api,
     '/native/verusid/generic/preview_remove_connected_app',
     {subject: 'connected app', encrypted: true},
-    async ({chainTicker, identity, appID, delegateID}) => {
-      const jsonidentity = await removalOf(chainTicker, identity, appID, delegateID);
-      if (jsonidentity == null) return {removed: true};
+    async ({chainTicker, identity, appID, delegateID, storageID}) => {
+      const updates = await removalOf(chainTicker, identity, {appID, delegateID, storageID});
+      if (updates == null) return {removed: true};
 
-      return {removed: false, ...(await networkFeeOf(chainTicker, jsonidentity)).summary};
+      return {
+        removed: false,
+        storageUpdates: updates.length - 1,
+        ...(await identityUpdatesFees(api, chainTicker, updates)).summary,
+      };
     }
   );
 
@@ -172,24 +280,17 @@ export default (api: any) => {
     api,
     '/native/verusid/generic/remove_connected_app',
     {subject: 'connected app', encrypted: true},
-    async ({chainTicker, identity, appID, delegateID, networkFee}) => {
-      const jsonidentity = await removalOf(chainTicker, identity, appID, delegateID);
-      if (jsonidentity == null) return {txid: null};
-
-      const {summary, feeOffer} = await networkFeeOf(chainTicker, jsonidentity);
-      if (networkFee !== summary.label) {
-        throw new Error('The network fee changed. Review the removal again.');
-      }
+    async ({chainTicker, identity, appID, delegateID, storageID, networkFee}) => {
+      const updates = await removalOf(chainTicker, identity, {appID, delegateID, storageID});
+      if (updates == null) return {txid: null};
 
       return {
-        txid: await api.native.update_identity(
+        txid: await sendIdentityUpdates(
+          api,
           chainTicker,
-          jsonidentity,
-          false,
-          false,
-          feeOffer,
-          undefined,
-          {redactLogs: true}
+          updates,
+          networkFee,
+          'The network fee changed. Review the removal again.'
         ),
       };
     }

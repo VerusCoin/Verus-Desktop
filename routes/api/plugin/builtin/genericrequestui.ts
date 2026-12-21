@@ -17,9 +17,9 @@ import {
   ResponseURI,
   VerusPayInvoiceDetailsOrdinalVDXFObject,
 } from 'verus-typescript-primitives';
-import {hasAppAuthorizationRequest} from 'verusid-ts-client';
+import {hasAppAuthorizationRequest, requestsStorageIdentities} from 'verusid-ts-client';
 
-import {appAuthorizationChecks} from '../../utils/appAuthorization';
+import {appAuthorizationChecks, StorageIdentity} from '../../utils/appAuthorization';
 import {delegatedOperationsOf, Reservation} from '../../utils/delegatedOperations';
 import {
   assertConsentCaller,
@@ -30,7 +30,10 @@ import {
   requestHashOf,
   requestSystemOf,
 } from '../../utils/genericRequest';
-import {assertResponseAnswersRequest} from '../../utils/genericResponseAnswers';
+import {
+  assertResponseAnswersRequest,
+  storageIdentitiesIn,
+} from '../../utils/genericResponseAnswers';
 import {
   createWebhookRequestConfig,
   parseBrowserRedirectUrl,
@@ -364,16 +367,15 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
         credentialsOf: identity => entry.credentials?.get(identity) ?? [],
         identity: entry.identity ?? null,
       });
+      const request = entry.request as GenericRequest;
+      entry.storageIdentities = storageIdentitiesIn(parsed.details[0]);
       return Object.freeze({
         ...beginVerifiedClaim(genericResponseMatcher(response)),
-        request: entry.request,
+        request,
         reserve: () =>
-          reserveOperation(
-            entry.request as GenericRequest,
-            'response',
-            parsed.signature.identityID.toIAddress(),
-            true
-          ),
+          requestsStorageIdentities(request)
+            ? null
+            : reserveOperation(request, 'response', parsed.signature.identityID.toIAddress(), true),
       });
     }
     return beginVerifiedClaim(genericResponseMatcher(response));
@@ -382,22 +384,26 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
   const deliver = async (
     request: GenericRequest,
     response: string,
-    uris: ResponseURIJson[]
+    uris: ResponseURIJson[],
+    storageIdentities?: StorageIdentity[]
   ): Promise<void> => {
-    await assertMayRelease(request, response);
+    await assertMayRelease(request, response, storageIdentities);
     if (uris.length) assertSignInNotExpired(request);
     await api.genericRequestUi.respond(response, uris);
   };
 
-  const assertMayRelease = async (request: GenericRequest, response: string): Promise<void> => {
+  const assertMayRelease = async (
+    request: GenericRequest,
+    response: string,
+    storageIdentities?: StorageIdentity[]
+  ): Promise<void> => {
     const signed = new GenericResponse();
     signed.fromBuffer(Buffer.from(response, 'hex'));
+    const signer = signed.signature.identityID.toIAddress();
+    const checks = appAuthorizationChecks(api);
 
-    await appAuthorizationChecks(api).assertMayRelease(
-      ROOT_SYSTEM_NAME,
-      request,
-      signed.signature.identityID.toIAddress()
-    );
+    await checks.assertMayRelease(ROOT_SYSTEM_NAME, request, signer);
+    await checks.assertStorageAnswer(ROOT_SYSTEM_NAME, request, signer, storageIdentities);
   };
 
   // Add a slight delay to allow the user to see the desktop GUI briefly.
@@ -557,7 +563,8 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
         await deliver(
           snapshot.request,
           data.response,
-          bindResponseUrisToRequest(data.uris, snapshot.responseUris)
+          bindResponseUrisToRequest(data.uris, snapshot.responseUris),
+          pendingEntry.storageIdentities
         );
       },
     });

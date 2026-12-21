@@ -103,3 +103,55 @@ export const identityUpdateFeeSats = async (
 
   return new Map([[ROOT_SYSTEM_ID, BigInt(Math.max(feeFactor, 1)) * STANDARD_FEE_SATS]]);
 };
+
+export const identityUpdatesFees = async (
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  api: any,
+  coin: string,
+  updates: object[]
+): Promise<{summary: NetworkFeeSummary; offers: Array<number | undefined>}> => {
+  const totals = new Map<string, bigint>();
+  const offers: Array<number | undefined> = [];
+  let known = true;
+
+  for (const jsonidentity of updates) {
+    const feeSats = await identityUpdateFeeSats(api, coin, jsonidentity);
+    const offer =
+      feeSats == null
+        ? undefined
+        : (await summarizeNetworkFees(api, coin, feeSats)).fees?.[0]?.amount;
+
+    known = known && feeSats != null;
+    if (feeSats != null) addFeeSats(totals, Object.fromEntries(feeSats));
+    offers.push(offer == null ? undefined : Number(offer));
+  }
+
+  return {summary: await summarizeNetworkFees(api, coin, known ? totals : null), offers};
+};
+
+export const sendIdentityUpdates = async (
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  api: any,
+  coin: string,
+  updates: object[],
+  approvedNetworkFee: unknown,
+  feeChanged: string
+): Promise<string | null> => {
+  const {summary, offers} = await identityUpdatesFees(api, coin, updates);
+  if (approvedNetworkFee !== summary.label) throw new Error(feeChanged);
+
+  let txid: string | null = null;
+  for (const [index, jsonidentity] of updates.entries()) {
+    txid = await api.native.update_identity(
+      coin,
+      jsonidentity,
+      false,
+      false,
+      offers[index],
+      undefined,
+      {redactLogs: true}
+    );
+  }
+
+  return txid;
+};

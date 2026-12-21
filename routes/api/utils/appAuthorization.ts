@@ -2,6 +2,7 @@ import {
   AppEncryptionRequestOrdinalVDXFObject,
   AuthenticationRequestOrdinalVDXFObject,
   AuthorizationCredential,
+  AuthorizationStorageBindingCredential,
   GenericRequest,
   IDENTITY_FLAG_REVOKED,
   IDENTITY_FLAG_TOKENIZED_CONTROL,
@@ -16,9 +17,12 @@ import {
   inspectAuthorizationSigners,
   loadCurrentIdentityContent,
   loadIdentityRevision,
+  normalizeIdentityKeyID,
+  requestsStorageIdentities,
   resolveAppAuthorizationIdentities,
   SourcedAppAuthorizationRecord,
   validateAuthenticationExpiry,
+  verifyAppAuthorizationStorageState,
   verifyAppDelegatorState,
   verifyDelegatedAppAuthorization,
   VerusIdInterface,
@@ -33,6 +37,7 @@ import {
   storedBytesOf,
 } from './credentials/sealedCredentials';
 import {assertAnswerer, namesAnswerer, requestedCredentialKeys} from './genericRequest';
+import {requiresSharedStorage} from './requestRules';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('./constants/dev_options');
@@ -52,6 +57,11 @@ const NO_PRIVATE_ADDRESS =
   'Identity must have a z-address (private address) to store encrypted credentials.';
 const NO_PRIVATE_IDENTITY =
   'No identity in this wallet has a private address, which this request needs.';
+const STORAGE_CHANGED =
+  'The authorized storage identities changed. Reopen the sign-in request.';
+const STORAGE_SHARED =
+  'Signing in shares this identity’s approved storage IDs and their systems with the app.';
+const MAX_AUTHORITY_IDENTITIES = 32;
 const NO_NAMED_ANSWERER = 'No identity in this wallet is one this request can be answered by.';
 
 class NoPrivateAddressError extends Error {
@@ -65,12 +75,21 @@ export type AppAnswerers = 'any' | string[];
 const hasPrivateAddress = (user: IdentityRevision): boolean =>
   !!(user.identity as {privateaddress?: string}).privateaddress;
 
+const sameRevision = (left: IdentityRevision, right: IdentityRevision): boolean =>
+  left.txid === right.txid && left.vout === right.vout && left.blockheight === right.blockheight;
+
+export interface StorageIdentity {
+  identityID: string;
+  systemID: string;
+}
+
 export type AnswerersReason = 'named' | 'delegated' | 'handshake' | 'private';
 
 export const answerersNotice = (
   reason: AnswerersReason,
   names: string[],
-  withoutPrivateAddress: number
+  withoutPrivateAddress: number,
+  sharesStorage = false
 ): string | null => {
   const [only] = names;
   const reasons: Record<AnswerersReason, string | null> = {
@@ -92,7 +111,9 @@ export const answerersNotice = (
         ? '1 other identity has no private address, which this request needs.'
         : `${withoutPrivateAddress} other identities have no private address, ` +
           'which this request needs.';
-  const notice = [reasons[reason], missing].filter(part => part != null).join(' ');
+  const notice = [reasons[reason], missing, sharesStorage ? STORAGE_SHARED : null]
+    .filter(part => part != null)
+    .join(' ');
 
   return notice === '' ? null : notice;
 };
@@ -113,6 +134,13 @@ interface NamedIdentity {
 
 const hasAppKeys = (request: GenericRequest): boolean =>
   request.details.some(detail => detail instanceof AppEncryptionRequestOrdinalVDXFObject);
+
+const withStorageFirst = (records: SourcedAppAuthorizationRecord[]) => {
+  const hasStorage = ({record}: SourcedAppAuthorizationRecord) =>
+    record instanceof AuthorizationCredential && record.data.storageManifestHash != null;
+
+  return [...records.filter(hasStorage), ...records.filter(entry => !hasStorage(entry))];
+};
 
 const signInOf = (request: GenericRequest) =>
   request.details.find(
@@ -182,6 +210,67 @@ export const appAuthorizationChecks = (api: any) => {
     return everyKey ? held === new Set(revision.identity.primaryaddresses).size : held >= threshold;
   };
 
+  const authorityControlled = async (
+    coin: string,
+    identityID: string,
+    seen: Set<string> = new Set()
+  ): Promise<boolean> => {
+    if (seen.has(identityID)) return true;
+    if (seen.size >= MAX_AUTHORITY_IDENTITIES) return false;
+    seen.add(identityID);
+
+    const authority = await revisionOf(identityID);
+    if (
+      authority.blockheight < 1 ||
+      (authority.identity.flags & IDENTITY_FLAG_TOKENIZED_CONTROL.toNumber()) !== 0 ||
+      !(await controls(coin, authority, true))
+    ) {
+      return false;
+    }
+
+    for (const dependency of [
+      authority.identity.revocationauthority,
+      authority.identity.recoveryauthority,
+    ]) {
+      if (!(await authorityControlled(coin, dependency, seen))) return false;
+    }
+    return true;
+  };
+
+  const storageControlled = async (
+    coin: string,
+    binding: AuthorizationStorageBindingCredential,
+    appKeyIDs: string[]
+  ): Promise<boolean> => {
+    const storageID = binding.data.storageID;
+    if ((binding.data.storageSystemID ?? ROOT_SYSTEM_ID) !== ROOT_SYSTEM_ID) return false;
+
+    const current = await revisionOf(storageID);
+    if (
+      current.blockheight < 1 ||
+      (current.identity.flags & IDENTITY_FLAG_TOKENIZED_CONTROL.toNumber()) !== 0 ||
+      !verifyAppAuthorizationStorageState(binding, appKeyIDs, current, ROOT_SYSTEM_ID)
+    ) {
+      return false;
+    }
+
+    const appKeys = new Set(appKeyIDs.map(keyID => keyID.toLowerCase()));
+    const walletKeys = [...(await walletKeysOf(coin, current))].map(key =>
+      normalizeIdentityKeyID(key)
+    );
+    if (!walletKeys.some(keyID => !appKeys.has(keyID))) return false;
+
+    for (const authorityID of new Set([
+      current.identity.revocationauthority,
+      current.identity.recoveryauthority,
+    ])) {
+      if (authorityID === storageID || !(await authorityControlled(coin, authorityID))) {
+        return false;
+      }
+    }
+    return sameRevision(current, await revisionOf(storageID));
+  };
+
   const delegateOf = async (request: GenericRequest) => {
     const {verusId, source} = chainOf();
     const delegate = {
@@ -211,6 +300,9 @@ export const appAuthorizationChecks = (api: any) => {
 
     return (await controls(coin, current, false)) && (await controls(coin, signed, true));
   };
+
+  const needsApproval = async (coin: string, request: GenericRequest): Promise<boolean> =>
+    requestsStorageIdentities(request) || !(await signerIsSelfControlled(coin, request));
 
   const assertMayAct = async (
     coin: string,
@@ -350,7 +442,12 @@ export const appAuthorizationChecks = (api: any) => {
         })
     );
 
-    return {grants, unreadable};
+    const bindings = records.filter(
+      (entry): entry is SourcedAppAuthorizationRecord<AuthorizationStorageBindingCredential> =>
+        entry.record instanceof AuthorizationStorageBindingCredential
+    );
+
+    return {grants, bindings, unreadable};
   };
 
   const pendingChangesOf = async (
@@ -387,13 +484,13 @@ export const appAuthorizationChecks = (api: any) => {
       approvalRecordsOf(coin, identityID),
     ]);
 
-    return verifyDelegatedAppAuthorization({
+    const grant = await verifyDelegatedAppAuthorization({
       user: {identityID, systemID: ROOT_SYSTEM_ID},
       delegate,
       appID,
       delegatorSystemID: app.systemID,
       rootSystemID: ROOT_SYSTEM_ID,
-      records,
+      records: withStorageFirst(records),
       verifyDelegatorProfile: async binding => {
         await assertAppDelegatorProfileSupportedV1(source, binding);
       },
@@ -405,7 +502,13 @@ export const appAuthorizationChecks = (api: any) => {
           return false;
         }
       },
-      verifyStorageControl: async () => false,
+      verifyStorageControl: async (binding, appKeyIDs) => {
+        try {
+          return await storageControlled(coin, binding, appKeyIDs);
+        } catch {
+          return false;
+        }
+      },
       verifyAuthority: async credential => {
         const original = await resolveAppAuthorizationIdentities(source, credential);
         if (original.appID !== appID || original.delegateID !== delegate.identityID) {
@@ -418,6 +521,10 @@ export const appAuthorizationChecks = (api: any) => {
           : undefined;
       },
     });
+
+    return grant != null && requiresSharedStorage(request) && grant.storageIdentities.length === 0
+      ? undefined
+      : grant;
   };
 
   const assertSignedExpiry = (request: GenericRequest): void => {
@@ -451,7 +558,7 @@ export const appAuthorizationChecks = (api: any) => {
 
     const handshake = hasAppAuthorizationRequest(request);
     if (!handshake) {
-      if (await signerIsSelfControlled(coin, request)) return;
+      if (!(await needsApproval(coin, request))) return;
       if (!release) assertSignedExpiry(request);
     }
 
@@ -479,7 +586,7 @@ export const appAuthorizationChecks = (api: any) => {
 
     if (handshake) await assertHandshakeAdmitted(request);
     const delegated =
-      request.hasAppOrDelegatorID() && !handshake && !(await signerIsSelfControlled(coin, request));
+      request.hasAppOrDelegatorID() && !handshake && (await needsApproval(coin, request));
     if (delegated) assertSignedExpiry(request);
 
     if (!handshake && !delegated && !needsPrivateAddress && !named) {
@@ -529,7 +636,51 @@ export const appAuthorizationChecks = (api: any) => {
           ? 'handshake'
           : 'private';
 
-    return {answerers, notice: answerersNotice(reason, names, withoutPrivateAddress)};
+    return {
+      answerers,
+      notice: answerersNotice(
+        reason,
+        names,
+        withoutPrivateAddress,
+        requestsStorageIdentities(request)
+      ),
+    };
+  };
+
+  const approvedStorageOf = async (coin: string, request: GenericRequest, identityID: string) => {
+    const grant = await currentApproval(coin, request, identityID);
+    if (grant == null) throw new Error(NO_CURRENT_APP_APPROVAL);
+
+    return grant.storageIdentities;
+  };
+
+  const storageIdentitiesOf = async (coin: string, request: GenericRequest, identityID: string) => {
+    if (!requestsStorageIdentities(request)) {
+      throw new Error('This request does not ask for storage identities.');
+    }
+    assertSignedExpiry(request);
+
+    return approvedStorageOf(coin, request, identityID);
+  };
+
+  const assertStorageAnswer = async (
+    coin: string,
+    request: GenericRequest,
+    identityID: string,
+    sent: StorageIdentity[] | undefined
+  ): Promise<void> => {
+    const approving = requiresSharedStorage(request);
+    if (!approving && !requestsStorageIdentities(request)) return;
+
+    const current = await (approving ? approvedStorageOf : storageIdentitiesOf)(
+      coin,
+      request,
+      identityID
+    );
+    const listOf = (identities: StorageIdentity[]) =>
+      JSON.stringify(identities.map(({identityID, systemID}) => [identityID, systemID]));
+
+    if (sent == null || listOf(sent) !== listOf(current)) throw new Error(STORAGE_CHANGED);
   };
 
   const assertDelegatorGrant = async (
@@ -553,6 +704,8 @@ export const appAuthorizationChecks = (api: any) => {
 
   return {
     revisionOf,
+    walletKeysOf,
+    authorityControlled,
     delegateOf,
     assertHandshakeAdmitted,
     assertUserMayAct,
@@ -567,5 +720,8 @@ export const appAuthorizationChecks = (api: any) => {
     connectionsOf,
     pendingChangesOf,
     delegatedUntil,
+    storageIdentitiesOf,
+    assertStorageAnswer,
+    storageControlled,
   };
 };

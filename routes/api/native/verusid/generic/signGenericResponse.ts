@@ -13,6 +13,7 @@ import {
   assertSignInNotExpired,
   assertWalletCanSign,
 } from '../../../utils/genericRequest';
+import {storageIdentitiesIn} from '../../../utils/genericResponseAnswers';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default (api: any) => {
@@ -87,6 +88,12 @@ export default (api: any) => {
             assertWalletCanSign(identity);
             await appAuthorizationChecks(api).assertMayAnswer(chainTicker, claim.request, signer);
             assertAnswerer(claim.request, identity?.identity ?? {});
+            await appAuthorizationChecks(api).assertStorageAnswer(
+              chainTicker,
+              claim.request,
+              signer,
+              storageIdentitiesIn(genericResponse.details[0])
+            );
             await encryptResponseDetails(chainTicker, claim.request, genericResponse);
             assertSignInNotExpired(claim.request);
           }

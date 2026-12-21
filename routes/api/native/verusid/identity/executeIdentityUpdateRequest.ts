@@ -18,7 +18,7 @@ import {
 import {encryptCredentialsInContentMultiMap} from '../../../utils/credentials/encryptCredentials';
 import {assertRootSystem, assertWalletCanSign} from '../../../utils/genericRequest';
 import {identityUpdateNamespaces} from '../../../utils/identityUpdateNamespaces';
-import {identityUpdateFeeSats, summarizeNetworkFees} from '../generic/networkFees';
+import {identityUpdatesFees, sendIdentityUpdates} from '../generic/networkFees';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {assertValidSignatureRule} = require('../../identityUpdatePolicy');
@@ -136,47 +136,31 @@ module.exports = (api: any) => {
     return jsonidentity;
   };
 
-  const identityUpdateNetworkFee = async (coin: string, jsonidentity: object) => {
-    const feeSats = await identityUpdateFeeSats(api, coin, jsonidentity);
-    const summary = await summarizeNetworkFees(api, coin, feeSats);
-    const feeOffer = feeSats == null ? undefined : summary.fees?.[0]?.amount;
-
-    return {summary, feeOffer: feeOffer == null ? undefined : Number(feeOffer)};
-  };
+  api.native.verusid.identity.prepare_identity_update_request = prepareIdentityUpdate;
 
   api.native.verusid.identity.preview_identity_update_request = async (
     coin: string,
     detail: IdentityUpdateRequestDetails,
-    approvalRecords = false,
     request?: GenericRequest
   ) => {
-    const jsonidentity = await prepareIdentityUpdate(coin, detail, approvalRecords, request);
+    const jsonidentity = await prepareIdentityUpdate(coin, detail, false, request);
 
-    return (await identityUpdateNetworkFee(coin, jsonidentity)).summary;
+    return (await identityUpdatesFees(api, coin, [jsonidentity])).summary;
   };
 
   api.native.verusid.identity.execute_identity_update_request = async (
     coin: string,
     detail: IdentityUpdateRequestDetails,
     approvedNetworkFee: unknown,
-    approvalRecords = false,
     request?: GenericRequest
   ) => {
-    const jsonidentity = await prepareIdentityUpdate(coin, detail, approvalRecords, request);
-    const {summary, feeOffer} = await identityUpdateNetworkFee(coin, jsonidentity);
-
-    if (approvedNetworkFee !== summary.label) {
-      throw new Error('The network fee changed. Review the update again.');
-    }
-
-    const txid = await api.native.update_identity(
+    const jsonidentity = await prepareIdentityUpdate(coin, detail, false, request);
+    const txid = await sendIdentityUpdates(
+      api,
       coin,
-      jsonidentity,
-      false,
-      false,
-      feeOffer,
-      undefined,
-      {redactLogs: true}
+      [jsonidentity],
+      approvedNetworkFee,
+      'The network fee changed. Review the update again.'
     );
 
     return {txid: txid};
@@ -195,7 +179,6 @@ module.exports = (api: any) => {
       return api.native.verusid.identity.preview_identity_update_request(
         chainTicker,
         IdentityUpdateRequestDetails.fromJson(detailJSON),
-        false,
         request
       );
     }
@@ -219,7 +202,6 @@ module.exports = (api: any) => {
             chainTicker,
             detail,
             networkFee,
-            false,
             claim.request
           );
         },
