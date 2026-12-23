@@ -8,11 +8,10 @@ import {
   DataDescriptor,
   DataPacketRequestDetails,
   DataPacketRequestOrdinalVDXFObject,
-  fromBase58Check,
   GenericRequest,
-  I_ADDR_VERSION,
   IDENTITY_CREDENTIAL,
   IDENTITY_VIEW,
+  IdentityUpdateRequestDetails,
   IdentityUpdateRequestOrdinalVDXFObject,
   LoginConsentRequest,
   OrdinalVDXFObject,
@@ -27,7 +26,9 @@ import {
   VerusPayInvoiceDetailsOrdinalVDXFObject,
 } from 'verus-typescript-primitives';
 import {validateAppAuthorizationRequest, validateAuthenticationExpiry} from 'verusid-ts-client';
+import {validateLocalIdentityUploadRequest} from 'verusid-ts-client/lib/identity/localUpdateData';
 
+import {isIAddress} from './addresses';
 import {assertNoAppAuthorizationCredentials} from './credentials/credentialBucketPolicy';
 
 export const MAX_KDF_ITERS = 1000000;
@@ -48,15 +49,10 @@ const RECIPIENT_CONSTRAINT_TYPES = [
 ];
 
 type DetailRule = (detail: OrdinalVDXFObject, request: GenericRequest) => void;
+type Flags = IdentityUpdateRequestDetails['flags'];
 
-const isIAddress = (address: unknown): boolean => {
-  try {
-    const decoded = fromBase58Check(address as string);
-    return decoded.version === I_ADDR_VERSION && decoded.hash.length === 20;
-  } catch {
-    return false;
-  }
-};
+const hasOnlyFlags = (flags: Flags, allowed: Flags): boolean =>
+  !flags.isNeg() && flags.and(allowed).eq(flags);
 
 export const canBeUnsigned = (request: GenericRequest): boolean =>
   !request.isSigned() &&
@@ -228,15 +224,35 @@ const assertDataPacketDetail: DetailRule = detail => {
   assertDataPacketIsForSigning(details);
 };
 
+export const assertSupportedIdentityUploads = (details: IdentityUpdateRequestDetails): void => {
+  if (details.containsSignData() && details.signDataMap?.hasAddress(IDENTITY_CREDENTIAL.vdxfid)) {
+    throw new Error('Encrypted credentials in signDataMap are not supported.');
+  }
+  validateLocalIdentityUploadRequest(details);
+};
+
+const IDENTITY_UPDATE_REQUEST_FLAGS = [
+  IdentityUpdateRequestDetails.IDENTITY_UPDATE_REQUEST_CONTAINS_SIGNDATA,
+  IdentityUpdateRequestDetails.IDENTITY_UPDATE_REQUEST_EXPIRES,
+  IdentityUpdateRequestDetails.IDENTITY_UPDATE_REQUEST_CONTAINS_REQUEST_ID,
+  IdentityUpdateRequestDetails.IDENTITY_UPDATE_REQUEST_CONTAINS_SYSTEM,
+  IdentityUpdateRequestDetails.IDENTITY_UPDATE_REQUEST_CONTAINS_TXID,
+].reduce((all, flag) => all.or(flag));
+
+export const assertSupportedIdentityUpdate = (details: IdentityUpdateRequestDetails): void => {
+  if (!hasOnlyFlags(details.flags, IDENTITY_UPDATE_REQUEST_FLAGS)) {
+    throw new Error('Unsupported identity update request flags.');
+  }
+  assertSupportedIdentityUploads(details);
+};
+
 const assertIdentityUpdateDetail: DetailRule = detail => {
   const details = (detail as IdentityUpdateRequestOrdinalVDXFObject).data;
 
   if (details == null || details.identity == null) {
     throw new Error('Invalid identity update request details.');
   }
-  if (details.containsSignData() && details.signDataMap?.hasAddress(IDENTITY_CREDENTIAL.vdxfid)) {
-    throw new Error('Encrypted credentials in signDataMap are not supported.');
-  }
+  assertSupportedIdentityUpdate(details);
   assertNoAppAuthorizationCredentials(details);
 };
 
@@ -264,7 +280,7 @@ const assertAppAuthorizationDetail: DetailRule = (_detail, request) => {
     maxGiftBytes: MAX_APP_AUTHORIZATION_GIFT_BYTES,
   });
   const supported = AppAuthorizationRequestDetails.FLAG_REQUIRES_SHARED_STORAGE;
-  if (!authorization.flags.eq(authorization.flags.and(supported))) {
+  if (!hasOnlyFlags(authorization.flags, supported)) {
     throw new Error('Gifts and offered identities are not supported by Verus Desktop yet.');
   }
 };
