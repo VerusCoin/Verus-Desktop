@@ -22,7 +22,6 @@ interface Claim {
 
 interface ConsentRouteOptions {
   subject: string;
-  encrypted?: boolean;
   chainKey?: string;
 }
 
@@ -56,7 +55,7 @@ export const consentRoute = (
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   api: any,
   url: string,
-  {subject, encrypted = false, chainKey = 'chainTicker'}: ConsentRouteOptions,
+  {subject, chainKey = 'chainTicker'}: ConsentRouteOptions,
   run: RouteHandler
 ): void =>
   route(
@@ -67,14 +66,14 @@ export const consentRoute = (
       if (body?.[chainKey] != null) assertRootSystem(body[chainKey], subject);
       return run({...body, [chainKey]: ROOT_SYSTEM_NAME}, req);
     },
-    encrypted
+    true
   );
 
 export const mainRoute = (
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   api: any,
   url: string,
-  {subject, encrypted = false}: ConsentRouteOptions,
+  {subject}: ConsentRouteOptions,
   run: RouteHandler
 ): void =>
   route(
@@ -85,7 +84,7 @@ export const mainRoute = (
       if (body?.chainTicker != null) assertRootSystem(body.chainTicker, subject);
       return run({...body, chainTicker: ROOT_SYSTEM_NAME}, req);
     },
-    encrypted
+    true
   );
 
 export const withClaim = async <C extends Claim, T>(

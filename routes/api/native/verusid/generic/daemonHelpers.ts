@@ -1,4 +1,3 @@
-import {fromBase58Check, R_ADDR_VERSION} from 'verus-typescript-primitives';
 import {RpcRequestResult, VerusdRpcInterface} from 'verusd-rpc-ts-client';
 
 import {SATOSHIS} from '../../../utils/constants/math';
@@ -41,18 +40,22 @@ export const getCurrencyValueSats = (value: number | string): bigint =>
 export const satsToCoins = (sats: bigint): string =>
   `${sats / SATS}.${(sats % SATS).toString().padStart(8, '0')}`.replace(/\.?0+$/, '');
 
-export const isRAddress = (address: string): boolean => {
-  try {
-    return fromBase58Check(address).version === R_ADDR_VERSION;
-  } catch {
-    return false;
-  }
-};
-
 // The root chain's daemon through callDaemon, like Desktop's other native routes.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const getRootRpc = (api: any): VerusdRpcInterface =>
   api.native.getRpcInterface(ROOT_SYSTEM_NAME, ROOT_SYSTEM_ID);
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const walletIdentities = async <T = any>(api: any, coin: string): Promise<T[]> =>
+  (await api.native.callDaemon(coin, 'listidentities', [true, false, false])) ?? [];
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const identityWithPending = async (api: any, coin: string, identityID: string) => {
+  const found = await api.native.callDaemon(coin, 'getidentity', [identityID, -1]);
+  if (!found?.identity) throw new Error(`No identity found for ${identityID}.`);
+
+  return found;
+};
 
 // getRpcInterface returns callDaemon's errors as results, so they are thrown again here.
 export const unwrapRpc = <D>(res: RpcRequestResult<D>): D => {

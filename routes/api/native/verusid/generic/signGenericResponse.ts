@@ -15,6 +15,8 @@ import {
 } from '../../../utils/genericRequest';
 import {storageIdentitiesIn} from '../../../utils/genericResponseAnswers';
 
+import {sealToAddress} from './encryptGenericResponseDetails';
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default (api: any) => {
   api.native.verusid.generic.sign_response = async (coin: string, response: GenericResponse) => {
@@ -56,10 +58,11 @@ export default (api: any) => {
     response.setFlags();
 
     const encrypted = DataDescriptor.fromJson(
-      await api.native.verusid.generic.encrypt_generic_response_details(
+      await sealToAddress(
+        api,
         coin,
-        response.getDetailsBuffer().toString('hex'),
         response.signature.identityID.toIAddress(),
+        response.getDetailsBuffer().toString('hex'),
         request.encryptResponseToAddress.toAddressString()
       )
     );
@@ -73,7 +76,7 @@ export default (api: any) => {
   consentRoute(
     api,
     '/native/verusid/generic/sign_generic_response',
-    {subject: 'response', encrypted: true},
+    {subject: 'response'},
     ({chainTicker, response}) =>
       withClaim(
         () => api.genericRequestUi.beginPendingGenericResponse(response),

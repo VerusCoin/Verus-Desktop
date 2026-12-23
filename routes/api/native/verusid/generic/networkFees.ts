@@ -5,7 +5,7 @@ import {getCurrencyValueSats, satsToCoins} from './daemonHelpers';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('../../../utils/constants/dev_options');
 
-const STANDARD_FEE_SATS = 10000n;
+export const STANDARD_FEE_SATS = 10000n;
 const CONTENT_BYTES_PER_FEE = 128;
 const LARGE_OUTPUT_BYTES = 1666;
 const FEE_SET_BY_DAEMON = 'Set by the daemon when sent';
@@ -129,16 +129,20 @@ export const identityUpdatesFees = async (
   return {summary: await summarizeNetworkFees(api, coin, known ? totals : null), offers};
 };
 
+export const assertApprovedFee = (approved: unknown, current: unknown, action: string): void => {
+  if (approved !== current) throw new Error(`The network fee changed. Review the ${action} again.`);
+};
+
 export const sendIdentityUpdates = async (
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   api: any,
   coin: string,
   updates: object[],
   approvedNetworkFee: unknown,
-  feeChanged: string
+  action: string
 ): Promise<string | null> => {
   const {summary, offers} = await identityUpdatesFees(api, coin, updates);
-  if (approvedNetworkFee !== summary.label) throw new Error(feeChanged);
+  assertApprovedFee(approvedNetworkFee, summary.label, action);
 
   let txid: string | null = null;
   for (const [index, jsonidentity] of updates.entries()) {

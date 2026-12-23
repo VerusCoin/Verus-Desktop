@@ -9,6 +9,7 @@ import {consentRoute, withClaim} from '../../../../utils/consentRoute';
 import {assertAnswerer} from '../../../../utils/genericRequest';
 import {encryptionIndexOf} from '../../../../utils/requestRules';
 import {ZGetEncryptionAddressResult} from '../../../zgetencryptionaddress';
+import {sealToAddress} from '../encryptGenericResponseDetails';
 
 interface Identity {
   identity: {privateaddress?: string};
@@ -94,7 +95,7 @@ export default (api: any) => {
   consentRoute(
     api,
     '/native/verusid/generic/execute_app_encryption_request',
-    {subject: 'app keys request', encrypted: true},
+    {subject: 'app keys request'},
     ({chainTicker, detailJSON, fromID, toID}, req) =>
       withClaim(
         () =>
@@ -131,10 +132,11 @@ export default (api: any) => {
             responseDetail.toggleContainsRequestID();
           }
 
-          return api.native.verusid.generic.encrypt_app_encryption_response(
+          return sealToAddress(
+            api,
             chainTicker,
-            responseDetail,
             fromID,
+            responseDetail.toBuffer().toString('hex'),
             detail.encryptResponseToAddress.toAddressString()
           );
         }
