@@ -16,8 +16,9 @@ const MAIN = { app_id: "VERUS_DESKTOP_MAIN", builtin: true };
 const OTHER_CHAIN = ROOT_SYSTEM_NAME === "VRSC" ? "VRSCTEST" : "VRSC";
 
 const stored = (tag) => ({ outerKey: BUCKET, storedValue: Buffer.from(tag.repeat(40), "hex") });
+const recorded = (tag) => ({ source: stored(tag), record: { data: { grantID: tag.repeat(32) } } });
 const grant = (tag, app = APP) => ({
-  entry: { source: stored(tag) },
+  entry: recorded(tag),
   identities: {
     appID: app,
     delegateID: DELEGATE,
@@ -38,7 +39,7 @@ const loadRoutes = ({ connections = {}, pending = { added: false, removed: false
         connectionsOf: async (coin, identityID) => {
           const found = connections[identityID];
           if (found instanceof Error) throw found;
-          return found ?? { grants: [], unreadable: [] };
+          return found ?? { grants: [], bindings: [], unreadable: [] };
         },
         pendingChangesOf: async () => pending,
       }),
@@ -97,7 +98,7 @@ describe("connected apps", function () {
   it("lists each approved app once per identity, with what could not be read", async function () {
     const { call } = loadRoutes({
       connections: {
-        [USER]: { grants: [grant("aa"), grant("bb"), { entry: { source: stored("cc") }, identities: null }], unreadable: [{}] },
+        [USER]: { grants: [grant("aa"), grant("bb"), { entry: recorded("cc"), identities: null }], bindings: [], unreadable: [{}] },
         [OTHER]: new Error("Failed to generate credential key"),
       },
     });
@@ -107,7 +108,7 @@ describe("connected apps", function () {
     assert.strictEqual(result.chainTicker, ROOT_SYSTEM_NAME);
     const [alice, bob] = result.identities;
     assert.deepStrictEqual(alice.apps, [
-      { appID: APP, appName: "app.VRSCTEST@", delegateID: DELEGATE, delegateName: "delegate.app.VRSCTEST@" },
+      { appID: APP, appName: "app.VRSCTEST@", delegateID: DELEGATE, delegateName: "delegate.app.VRSCTEST@", storage: [] },
     ]);
     assert.strictEqual(alice.problems.length, 2);
     assert.deepStrictEqual(bob.apps, []);
@@ -123,7 +124,7 @@ describe("connected apps", function () {
   });
 
   it("shows the network fee before removing", async function () {
-    const { call } = loadRoutes({ connections: { [USER]: { grants: [grant("aa")], unreadable: [] } } });
+    const { call } = loadRoutes({ connections: { [USER]: { grants: [grant("aa")], bindings: [], unreadable: [] } } });
     const { result } = await call("preview_remove_connected_app", removal);
 
     assert.strictEqual(result.removed, false);
@@ -132,7 +133,7 @@ describe("connected apps", function () {
 
   it("removes every record of that app and delegate in one update", async function () {
     const { call, sent } = loadRoutes({
-      connections: { [USER]: { grants: [grant("aa"), grant("bb"), grant("cc", DELEGATE)], unreadable: [] } },
+      connections: { [USER]: { grants: [grant("aa"), grant("bb"), grant("cc", DELEGATE)], bindings: [], unreadable: [] } },
     });
     const { result: preview } = await call("preview_remove_connected_app", removal);
     const { result } = await call("remove_connected_app", { ...removal, networkFee: preview.label });
@@ -144,7 +145,7 @@ describe("connected apps", function () {
   });
 
   it("refuses a removal whose network fee changed", async function () {
-    const { call, sent } = loadRoutes({ connections: { [USER]: { grants: [grant("aa")], unreadable: [] } } });
+    const { call, sent } = loadRoutes({ connections: { [USER]: { grants: [grant("aa")], bindings: [], unreadable: [] } } });
     const reply = await call("remove_connected_app", { ...removal, networkFee: `1 ${ROOT_SYSTEM_NAME}` });
 
     assert.match(reply.result, /The network fee changed/);
@@ -167,7 +168,7 @@ describe("connected apps", function () {
 
   it("refuses to remove an app twice while the first removal is pending", async function () {
     const { call, sent } = loadRoutes({
-      connections: { [USER]: { grants: [grant("aa")], unreadable: [] } },
+      connections: { [USER]: { grants: [grant("aa")], bindings: [], unreadable: [] } },
       pending: { added: false, removed: true },
     });
 

@@ -2,11 +2,12 @@ const assert = require("assert");
 const { describe, it } = require("node:test");
 const { DataDescriptor } = require("verus-typescript-primitives");
 
+const { sealToAddress } = require("../routes/api/native/verusid/generic/encryptGenericResponseDetails");
+
 const CHAIN = "VRSCTEST";
 const IDENTITY = "i5f5njYtso65186mo5WHMkRme9YG6hrZE2";
 const REPLY_ADDRESS =
   "zs1anxaua04mnl7dz2mjpflhw0mt73uxy9rjac53lgduk02kh3lnf0hxufk9d76j5uep5j55f5h5rk";
-const ROUTE = "/native/verusid/generic/encrypt_generic_response_details";
 
 const ENCRYPTED_DESCRIPTOR = new DataDescriptor({
   flags: DataDescriptor.FLAG_ENCRYPTED_DATA,
@@ -17,30 +18,18 @@ const ENCRYPTED_DESCRIPTOR = new DataDescriptor({
 // A Desktop API with signdata answered by signdataResult.
 const createApi = (signdataResult) => {
   const calls = [];
-  const posts = new Map();
   const api = {
     native: {
-      verusid: { generic: {} },
       async sign_data(coin, params, options) {
         calls.push({ coin, params, options });
         return signdataResult;
       },
     },
-    setPost(url, handler, forceEncryption) {
-      posts.set(url, { handler, forceEncryption });
-    },
   };
-  require("../routes/api/native/verusid/generic/encryptGenericResponseDetails").default(api);
-  return { api, calls, posts };
+  return { api, calls };
 };
 
-const encrypt = (api, detailsHex) =>
-  api.native.verusid.generic.encrypt_generic_response_details(
-    CHAIN,
-    detailsHex,
-    IDENTITY,
-    REPLY_ADDRESS
-  );
+const encrypt = (api, detailsHex) => sealToAddress(api, CHAIN, IDENTITY, detailsHex, REPLY_ADDRESS);
 
 describe("generic response encryption", function () {
   it("asks the daemon to encrypt the details to the request address", async function () {
@@ -57,15 +46,6 @@ describe("generic response encryption", function () {
         options: { redactLogs: true },
       },
     ]);
-  });
-
-  it("refuses details that are not hex", async function () {
-    const { api, calls } = createApi({});
-
-    for (const detailsHex of ["", "abc", "zz", 7]) {
-      await assert.rejects(encrypt(api, detailsHex), /must be a hex string/);
-    }
-    assert.strictEqual(calls.length, 0);
   });
 
   it("refuses a descriptor the daemon did not encrypt", async function () {
@@ -95,11 +75,6 @@ describe("generic response encryption", function () {
     await assert.rejects(encrypt(api, "abcd"), /No encrypted data descriptor/);
   });
 
-  it("is a Desktop function with no HTTP route", function () {
-    const { posts } = createApi({});
-
-    assert.strictEqual(posts.size, 0);
-  });
 });
 
 describe("generic response signature", () => {
@@ -377,6 +352,24 @@ describe("the reply Desktop checks before signing", () => {
     assert.throws(() => check(generic, reply([parts.signIn(), parts.appKeys()])), MISMATCH);
   });
 
+  it("signs a storage sign-in with the storage list, and refuses one without it", () => {
+    const storageSignIn = new AuthenticationRequestOrdinalVDXFObject({
+      data: new AuthenticationRequestDetails({
+        requestID: requestID(),
+        flags: AuthenticationRequestDetails.FLAG_RETURN_STORAGE_IDENTITIES,
+      }),
+    });
+    const generic = request(storageSignIn);
+    const withStorage = (storageIdentities) =>
+      new AuthenticationResponseOrdinalVDXFObject({
+        data: new AuthenticationResponseDetails({ requestID: requestID(), storageIdentities }),
+      });
+
+    check(generic, reply([withStorage([{ identityID: OTHER_IDENTITY, systemID: ROOT_SYSTEM_ID }])]));
+    check(generic, reply([withStorage([])]));
+    assert.throws(() => check(generic, reply([parts.signIn()])), MISMATCH);
+  });
+
   it("refuses a part Desktop did not produce", () => {
     const generic = request(asked.signIn(), asked.dataPacket(), asked.identityUpdate());
 
@@ -418,16 +411,18 @@ describe("the reply Desktop checks before signing", () => {
       const consumed = [];
       const api = {
         native: {
-          verusid: {
-            generic: {
-              async encrypt_generic_response_details(coin, detailsHex, identity, zaddress) {
-                encrypted.push({ detailsHex, identity, zaddress });
-                return ENCRYPTED_DESCRIPTOR;
-              },
-            },
-          },
-          async sign_data() {
-            return { signature: Buffer.alloc(10, 1).toString("base64") };
+          verusid: { generic: {} },
+          async sign_data(coin, params) {
+            if (params.encrypttoaddress == null) {
+              return { signature: Buffer.alloc(10, 1).toString("base64") };
+            }
+
+            encrypted.push({
+              detailsHex: params.messagehex,
+              identity: params.address,
+              zaddress: params.encrypttoaddress,
+            });
+            return { mmrdescriptor_encrypted: { datadescriptors: [ENCRYPTED_DESCRIPTOR] } };
           },
           async verify_hash() {
             return true;

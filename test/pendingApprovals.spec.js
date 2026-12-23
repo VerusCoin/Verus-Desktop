@@ -27,6 +27,7 @@ const value = (tag) => tag.repeat(40);
 
 const chain = { confirmed: [], mempool: [], reads: [] };
 const revisions = {};
+const storage = { state: true, mine: new Set() };
 
 const stub = (request, exports) => {
   const resolved = require.resolve(request);
@@ -46,6 +47,7 @@ stub("verusid-ts-client", {
       source,
     })),
   resolveAppAuthorizationIdentities: async (source, record) => ({ appID: appOf[record.tag], delegateID: DELEGATE }),
+  verifyAppAuthorizationStorageState: () => storage.state,
 });
 stub(path.join(__dirname, "../routes/api/utils/credentials/credentialBucket"), {
   credentialBucketOf: async () => ({ outerKey: BUCKET, extendedViewingKey: "zxviews" }),
@@ -68,6 +70,7 @@ const api = {
       chain.reads.push(options);
       return { identity: { contentmultimap: { [BUCKET]: chain.mempool } } };
     },
+    validate_address: async (coin, address) => ({ ismine: storage.mine.has(address) }),
     get_identity: async (coin, identityID) => ({
       canspendfor: true,
       identity: { identityaddress: identityID, name: "alice", parent: toIAddress("VRSCTEST") },
@@ -78,7 +81,7 @@ const api = {
   },
 };
 const { appAuthorizationChecks } = require("../routes/api/utils/appAuthorization");
-const { answerers, pendingChangesOf } = appAuthorizationChecks(api);
+const { answerers, pendingChangesOf, storageControlled } = appAuthorizationChecks(api);
 const { answerersNotice } = require("../routes/api/utils/appAuthorization");
 require("../routes/api/native/verusid/generic/AppAuthorization/connectedApps").default(api);
 
@@ -277,5 +280,63 @@ describe("who the picker lists", function () {
       answerersNotice("handshake", ["alice.VRSCTEST@"], 0),
       "Only alice.VRSCTEST@ can approve this app from this wallet."
     );
+  });
+});
+
+describe("storage an app approval may use", function () {
+  const { normalizeIdentityKeyID } = real;
+  const WALLET_KEY = "RU7kCuuX8AbKyYfeQ3kJEnpedwmBETTzwk";
+  const APP_KEY = "RCacvMSqSGwMMdZrE9WiRuDdWNL6q41kmw";
+  const STORAGE = toIAddress("namesbond.VRSCTEST@", "VRSCTEST");
+  const AUTHORITY = toIAddress("mynameisjeff.VRSCTEST@", "VRSCTEST");
+
+  const identity = (identityaddress, { keys, revoker = identityaddress, flags = 0 }) => ({
+    status: "active",
+    blockheight: 10,
+    identity: {
+      identityaddress,
+      primaryaddresses: keys,
+      minimumsignatures: 1,
+      flags,
+      revocationauthority: revoker,
+      recoveryauthority: revoker,
+    },
+    txid: "t",
+    vout: 0,
+  });
+  const arrange = ({ storageKeys = [WALLET_KEY, APP_KEY], revoker = AUTHORITY, authorityKeys = [WALLET_KEY], mine = [WALLET_KEY, APP_KEY], state = true } = {}) => {
+    revisions[STORAGE] = identity(STORAGE, { keys: storageKeys, revoker });
+    revisions[AUTHORITY] = identity(AUTHORITY, { keys: authorityKeys });
+    storage.mine = new Set(mine);
+    storage.state = state;
+  };
+  const allowed = (storageSystemID) =>
+    storageControlled("VRSCTEST", { data: { storageID: STORAGE, storageSystemID } }, [normalizeIdentityKeyID(APP_KEY)]);
+
+  it("allows storage with a wallet key and another identity as its authority", async function () {
+    arrange();
+    assert.strictEqual(await allowed(), true);
+  });
+
+  it("refuses storage that revokes or recovers itself", async function () {
+    arrange({ revoker: STORAGE });
+    assert.strictEqual(await allowed(), false);
+  });
+
+  it("refuses storage whose only wallet key is the app's", async function () {
+    arrange({ mine: [APP_KEY] });
+    assert.strictEqual(await allowed(), false);
+  });
+
+  it("refuses storage whose authority this wallet does not fully hold", async function () {
+    arrange({ authorityKeys: [APP_KEY], mine: [WALLET_KEY] });
+    assert.strictEqual(await allowed(), false);
+  });
+
+  it("refuses storage on another chain or no longer in its approved state", async function () {
+    arrange();
+    assert.strictEqual(await allowed(toIAddress("VRSC")), false);
+    arrange({ state: false });
+    assert.strictEqual(await allowed(), false);
   });
 });

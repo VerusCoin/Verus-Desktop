@@ -9,6 +9,7 @@ const {
   AuthenticationRequestDetails,
   AuthenticationRequestOrdinalVDXFObject,
   CompactIAddressObject,
+  DataDescriptor,
   GENERIC_REQUEST_DEEPLINK_VDXF_KEY,
   GenericRequest,
   SaplingExtendedViewingKey,
@@ -24,6 +25,12 @@ const APP = "i5f5njYtso65186mo5WHMkRme9YG6hrZE2";
 const OTHER_APP = "iJhCezBExJHvtyH3fGhNnt2NhU4Ztkf2yq";
 const USER_NAME = `user.${ROOT_SYSTEM_NAME}@`;
 const USER = toIAddress(USER_NAME, ROOT_SYSTEM_NAME);
+
+const SEALED = new DataDescriptor({
+  flags: DataDescriptor.FLAG_ENCRYPTED_DATA,
+  objectdata: Buffer.alloc(48, 3),
+  epk: Buffer.alloc(32, 9),
+}).toJson();
 
 const viewingKey = new SaplingExtendedViewingKey();
 viewingKey.fromBuffer(Buffer.alloc(169, 7));
@@ -69,8 +76,9 @@ const openAppKeysRequest = async () => {
       verusid: {
         login: {},
         provision: {},
-        generic: { encrypt_app_encryption_response: async () => "sealed" },
+        generic: {},
       },
+      sign_data: async () => ({ mmrdescriptor_encrypted: { datadescriptors: [SEALED] } }),
       get_identity: async () => ({
         fullyqualifiedname: USER_NAME,
         identity: { privateaddress: "zs1user", systemid: ROOT_SYSTEM_ID, identityaddress: USER },
@@ -130,7 +138,7 @@ describe("app keys are only derived for the request's own app", function () {
   it("derives keys for the app the request is from", async function () {
     const { derive, derivedFor } = await openAppKeysRequest();
 
-    assert.deepStrictEqual(await derive(APP), { msg: "success", result: "sealed" });
+    assert.deepStrictEqual(await derive(APP), { msg: "success", result: SEALED });
     assert.deepStrictEqual(derivedFor, [APP]);
   });
 

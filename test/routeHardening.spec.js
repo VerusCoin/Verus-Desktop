@@ -12,6 +12,7 @@ const {
   AuthenticationResponseDetails,
   AuthenticationResponseOrdinalVDXFObject,
   CompactIAddressObject,
+  ContentMultiMapRemoveKey,
   Credential,
   DATA_TYPE_OBJECT_CREDENTIAL,
   DataDescriptor,
@@ -123,19 +124,6 @@ describe("routes that must stay internal", function () {
     });
   }
 
-  it("encrypt_generic_response_details has no HTTP route", function () {
-    const { api, posts } = load("../routes/api/native/verusid/generic/encryptGenericResponseDetails");
-
-    assert.strictEqual(posts.size, 0);
-    assert.strictEqual(typeof api.native.verusid.generic.encrypt_generic_response_details, "function");
-  });
-
-  it("encrypt_app_encryption_response has no HTTP route", function () {
-    const { api, posts } = load("../routes/api/native/verusid/generic/AppEncryption/encryptAppEncryptionResponse");
-
-    assert.strictEqual(posts.size, 0);
-    assert.strictEqual(typeof api.native.verusid.generic.encrypt_app_encryption_response, "function");
-  });
 });
 
 describe("secrets stay out of the logs", function () {
@@ -181,25 +169,6 @@ describe("secrets stay out of the logs", function () {
       { cmd: "updateidentity", options: undefined },
     ]);
   });
-
-  it("sealing app keys signs them without logging", async function () {
-    const calls = [];
-    const { api } = load("../routes/api/native/verusid/generic/AppEncryption/encryptAppEncryptionResponse", {
-      async sign_data(coin, params, options) {
-        calls.push(options);
-        return { mmrdescriptor_encrypted: { datadescriptors: [SEALED] } };
-      },
-    });
-    const detail = AppEncryptionResponseDetails.fromJson({
-      version: 1,
-      incomingviewingkey: "1".repeat(64),
-      extendedviewingkey: APP_VIEWING_KEY,
-      address: SEAL_ADDRESS.toAddressString(),
-    });
-
-    await api.native.verusid.generic.encrypt_app_encryption_response(CHAIN, detail, USER_ID, USER_ZADDRESS);
-    assert.deepStrictEqual(calls, [{ redactLogs: true }]);
-  });
 });
 
 describe("app keys only leave Desktop sealed", function () {
@@ -219,7 +188,7 @@ describe("app keys only leave Desktop sealed", function () {
   const createApi = () => {
     const sealedTo = [];
     const claim = { request: signed([]), consume() {}, release() {} };
-    const { api, posts } = load("../routes/api/native/verusid/generic/AppEncryption/executeAppEncryptionRequest", {
+    const { posts } = load("../routes/api/native/verusid/generic/AppEncryption/executeAppEncryptionRequest", {
       async get_identity() {
         return {
           fullyqualifiedname: USER_NAME,
@@ -234,11 +203,17 @@ describe("app keys only leave Desktop sealed", function () {
           ...(args.returnsecret ? { extendedspendingkey: APP_SPENDING_KEY } : {}),
         };
       },
+      async sign_data(coin, params) {
+        const keys = new AppEncryptionResponseDetails();
+        keys.fromBuffer(Buffer.from(params.messagehex, "hex"));
+        sealedTo.push({
+          identity: params.address,
+          zaddress: params.encrypttoaddress,
+          hasSpendingKey: keys.extendedSpendingKey != null,
+        });
+        return { mmrdescriptor_encrypted: { datadescriptors: [SEALED] } };
+      },
     }, { genericRequestUi: { beginCallerDetail: () => claim } });
-    api.native.verusid.generic.encrypt_app_encryption_response = async (coin, detail, identity, zaddress) => {
-      sealedTo.push({ identity, zaddress, hasSpendingKey: detail.extendedSpendingKey != null });
-      return SEALED;
-    };
     return { posts, sealedTo };
   };
   const ROUTE = "/native/verusid/generic/execute_app_encryption_request";
@@ -653,6 +628,97 @@ describe("approval prompts show what is approved", function () {
     assert.deepStrictEqual(shown.changedFields, ["contentmultimap", "name", "primaryaddresses"]);
     assert.deepStrictEqual(shown.contentKeys, [APP_ID]);
     assert.doesNotMatch(JSON.stringify(shown), /very large content/);
+  });
+
+  it("an identity update lists each upload by key with who can read it, never its content", function () {
+    const shown = detailOf("/native/verusid/identity/execute_identity_update_request", {
+      chainTicker: CHAIN,
+      networkFee: "0.0001 VRSCTEST",
+      detailJSON: {
+        identity: { name: "sub" },
+        signdatamap: {
+          [USER_ID]: { flags: "1", datatype: "3", data: Buffer.from("public words").toString("hex") },
+          [APP_ID]: {
+            flags: "5",
+            datatype: "3",
+            data: Buffer.from("private words").toString("hex"),
+            encrypttoaddress: SEAL_ADDRESS.toAddressString(),
+          },
+        },
+      },
+    });
+
+    assert.deepStrictEqual(shown.uploads, {
+      [APP_ID]: `Private: ${SEAL_ADDRESS.toAddressString()}`,
+      [USER_ID]: "Publicly readable",
+    });
+    assert.doesNotMatch(JSON.stringify(shown), new RegExp(Buffer.from("public words").toString("hex")));
+    assert.doesNotMatch(JSON.stringify(shown), new RegExp(Buffer.from("private words").toString("hex")));
+  });
+
+  it("an identity update says in words what it removes", function () {
+    const removeKey = ContentMultiMapRemoveKey.vdxfid;
+    const shown = detailOf("/native/verusid/identity/execute_identity_update_request", {
+      chainTicker: CHAIN,
+      networkFee: "0.0001 VRSCTEST",
+      detailJSON: {
+        identity: {
+          name: "sub",
+          contentmultimap: {
+            [removeKey]: [
+              { [removeKey]: { version: 1, action: 4 } },
+              { [removeKey]: { version: 1, action: 3, entrykey: APP_ID } },
+              { [removeKey]: { version: 1, action: 2, entrykey: APP_ID, valuehash: "11".repeat(32) } },
+              [{ [removeKey]: { version: 1, action: 1, entrykey: APP_ID, valuehash: "11".repeat(32) } }, "deadbeef"],
+              { [removeKey]: { version: 1, action: "constructor", entrykey: APP_ID } },
+              { [removeKey]: { version: 1, action: 3 } },
+              "deadbeef",
+            ],
+          },
+        },
+      },
+    });
+
+    assert.deepStrictEqual(shown.removals, [
+      "Clear all current identity content",
+      `Remove all current values under ${APP_ID}`,
+      `Remove all current matching values under ${APP_ID}`,
+      `Remove one current matching value under ${APP_ID}`,
+      "Unrecognized removal data",
+      "Unrecognized removal data",
+      "Unrecognized removal data",
+    ]);
+    assert.deepStrictEqual(shown.contentKeys, [removeKey]);
+  });
+
+  it("an identity update that names the removal key in words still says what it removes", function () {
+    for (const name of ["vrsc::identity.multimapremove", "VRSC::Identity.MultiMapRemove"]) {
+      const shown = detailOf("/native/verusid/identity/execute_identity_update_request", {
+        chainTicker: CHAIN,
+        detailJSON: {
+          identity: {
+            name: "sub",
+            contentmultimap: { [name]: [{ [ContentMultiMapRemoveKey.vdxfid]: { version: 1, action: 4 } }] },
+          },
+        },
+      });
+
+      assert.deepStrictEqual(shown.removals, ["Clear all current identity content"], name);
+    }
+  });
+
+  it("an identity update that removes nothing lists no removals", function () {
+    const shown = detailOf("/native/verusid/identity/execute_identity_update_request", {
+      chainTicker: CHAIN,
+      detailJSON: {
+        identity: {
+          name: "sub",
+          contentmultimap: { [APP_ID]: [{ [ContentMultiMapRemoveKey.vdxfid]: { version: 1, action: 4 } }] },
+        },
+      },
+    });
+
+    assert.strictEqual(shown.removals, undefined);
   });
 
   it("app keys show the app, the identity, the spending key and the seal address", function () {

@@ -160,7 +160,7 @@ const openWindow = async ({
       .toBuffer()
       .toString("hex");
 
-  return { api, request, answer, verifyRequest, blur: () => { focused = false; } };
+  return { api, request, routes, answer, verifyRequest, blur: () => { focused = false; } };
 };
 
 describe("execute routes only run details of the focused request", function () {
@@ -251,6 +251,114 @@ describe("execute routes only run details of the focused request", function () {
     await new Promise((resolve) => setImmediate(resolve));
 
     assert.strictEqual(api.genericRequestUi.hasPendingCredentialScope(REQUEST_ID), false);
+  });
+});
+
+describe("identity update uploads through the consent routes", function () {
+  const { getDataKey, Identity, IdentityScript } = require("verus-typescript-primitives");
+  const PREVIEW_ROUTE = "/native/verusid/identity/preview_identity_update_request";
+  const EXECUTE_ROUTE = "/native/verusid/identity/execute_identity_update_request";
+  const NAMED_KEY = "alice.vrsctest::lab.note";
+  const KEY_ID = getDataKey(NAMED_KEY).id;
+  const PRIMARY = "RBKBg2ceBN1JS9srLgWpQXEE9ojNBt7dBF";
+  const SUB_ID = "iBvyi1nuCrTA4g44xN9N7EU1t6a7gwb4h8";
+  const FEE = `0.0001 ${ROOT_SYSTEM_NAME}`;
+  const upload = (key, data) =>
+    IdentityUpdateRequestDetails.fromCLIJson(
+      { name: "sub", parent: REQUEST_ID, contentmultimap: { [key]: { data: { createmmr: true, ...data } } } },
+      { requestid: CompactIAddressObject.fromAddress(REQUEST_ID).toJson() }
+    );
+  const asSent = (detail) => {
+    const sent = new IdentityUpdateRequestDetails();
+
+    sent.fromBuffer(detail.toBuffer());
+    return sent;
+  };
+  const openWith = async (detail) => {
+    const opened = await openWindow({ details: [new IdentityUpdateRequestOrdinalVDXFObject({ data: asSent(detail) })] });
+    const updates = [];
+    const script = IdentityScript.fromIdentity(
+      Identity.fromJson({
+        version: 3,
+        flags: 0,
+        name: "sub",
+        parent: REQUEST_ID,
+        systemid: ROOT_SYSTEM_ID,
+        identityaddress: SUB_ID,
+        primaryaddresses: [PRIMARY],
+        minimumsignatures: 1,
+        revocationauthority: SUB_ID,
+        recoveryauthority: SUB_ID,
+        timelock: 0,
+      })
+    )
+      .toBuffer()
+      .toString("hex");
+
+    Object.assign(opened.api.native, {
+      async get_identity() {
+        return {
+          txid: "ab".repeat(32),
+          canspendfor: true,
+          identity: { identityaddress: SUB_ID, primaryaddresses: [PRIMARY], minimumsignatures: 1, flags: 0 },
+        };
+      },
+      async get_identity_content(coin, owner) {
+        return { status: "active", identity: { identityaddress: owner, contentmultimap: {} } };
+      },
+      async update_identity(coin, json, returntx) {
+        updates.push({ json, returntx });
+        return returntx ? "unsignedtx" : "cd".repeat(32);
+      },
+      async callDaemon(coin, method) {
+        return method === "getinfo" ? { blocks: 1000 } : { vout: [{ scriptPubKey: { hex: script } }] };
+      },
+    });
+    opened.api.native.verusid.identity = {};
+    require("../routes/api/native/verusid/identity/executeIdentityUpdateRequest")(opened.api);
+
+    return { ...opened, updates };
+  };
+
+  it("quotes an upload under a key the signer named, from the JSON the window hands over", async function () {
+    const detail = upload(NAMED_KEY, { message: "hello lab" });
+    const { routes, updates } = await openWith(detail);
+    const sent = await callRoute(routes, PREVIEW_ROUTE, {
+      chainTicker: ROOT_SYSTEM_NAME,
+      detailJSON: asSent(detail).toJson(),
+    });
+
+    assert.strictEqual(sent.msg, "success", sent.result);
+    assert.strictEqual(sent.result.label, FEE);
+    assert.deepStrictEqual(updates.map((update) => update.returntx), [true]);
+    assert.deepStrictEqual(updates[0].json.contentmultimap[KEY_ID], {
+      data: { createmmr: true, message: "hello lab", hashtype: "sha256" },
+    });
+  });
+
+  it("refuses the same upload when the key was named by nobody", async function () {
+    const detail = upload(KEY_ID, { message: "hello lab" });
+    const { routes, updates } = await openWith(detail);
+    const sent = await callRoute(routes, PREVIEW_ROUTE, {
+      chainTicker: ROOT_SYSTEM_NAME,
+      detailJSON: asSent(detail).toJson(),
+    });
+
+    assert.deepStrictEqual(sent, { msg: "error", result: `Cannot update with unknown key ${KEY_ID}` });
+    assert.deepStrictEqual(updates, []);
+  });
+
+  it("refuses an upload the window swapped for another one", async function () {
+    const { routes, updates } = await openWith(upload(NAMED_KEY, { message: "hello lab" }));
+    const sent = await callRoute(routes, EXECUTE_ROUTE, {
+      chainTicker: ROOT_SYSTEM_NAME,
+      detailJSON: asSent(upload(NAMED_KEY, { message: "something else" })).toJson(),
+      networkFee: FEE,
+    });
+
+    assert.strictEqual(sent.msg, "error");
+    assert.match(sent.result, /not part of the focused login-consent request/);
+    assert.deepStrictEqual(updates, []);
   });
 });
 
