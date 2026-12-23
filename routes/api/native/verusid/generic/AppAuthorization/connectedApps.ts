@@ -3,9 +3,11 @@ import {ContentMultiMapRemove, ContentMultiMapRemoveKey} from 'verus-typescript-
 import {appAuthorizationChecks} from '../../../../utils/appAuthorization';
 import {mainRoute, messageOf} from '../../../../utils/consentRoute';
 import {assertWalletCanSign} from '../../../../utils/genericRequest';
-import {identityUpdatesFees, sendIdentityUpdates} from '../networkFees';
+import {sendIdentityUpdates, updateOf} from '../../identity/identityUpdateHelpers';
+import {identityWithPending, walletIdentities} from '../daemonHelpers';
+import {identityUpdatesFees} from '../networkFees';
 
-import {grantIDOf, updateOf} from './storageApproval';
+import {grantIDOf} from './storageApproval';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {ROOT_SYSTEM_ID} = require('../../../../utils/constants/dev_options');
@@ -64,8 +66,7 @@ export default (api: any) => {
       );
     }
 
-    const current = await api.native.callDaemon(coin, 'getidentity', [storageID, -1]);
-    if (!current?.identity) throw new Error(`No identity found for ${storageID}.`);
+    const current = await identityWithPending(api, coin, storageID);
 
     const keys: string[] = current.identity.primaryaddresses ?? [];
     const held = await walletKeysOf(coin, current);
@@ -222,10 +223,9 @@ export default (api: any) => {
   mainRoute(
     api,
     '/native/verusid/generic/list_connected_apps',
-    {subject: 'connected app', encrypted: true},
+    {subject: 'connected app'},
     async ({chainTicker}) => {
-      const wallet: WalletIdentity[] =
-        (await api.native.callDaemon(chainTicker, 'listidentities', [true, false, false])) ?? [];
+      const wallet = await walletIdentities<WalletIdentity>(api, chainTicker);
 
       const identities = await Promise.all(
         wallet
@@ -263,7 +263,7 @@ export default (api: any) => {
   mainRoute(
     api,
     '/native/verusid/generic/preview_remove_connected_app',
-    {subject: 'connected app', encrypted: true},
+    {subject: 'connected app'},
     async ({chainTicker, identity, appID, delegateID, storageID}) => {
       const updates = await removalOf(chainTicker, identity, {appID, delegateID, storageID});
       if (updates == null) return {removed: true};
@@ -279,20 +279,12 @@ export default (api: any) => {
   mainRoute(
     api,
     '/native/verusid/generic/remove_connected_app',
-    {subject: 'connected app', encrypted: true},
+    {subject: 'connected app'},
     async ({chainTicker, identity, appID, delegateID, storageID, networkFee}) => {
       const updates = await removalOf(chainTicker, identity, {appID, delegateID, storageID});
       if (updates == null) return {txid: null};
 
-      return {
-        txid: await sendIdentityUpdates(
-          api,
-          chainTicker,
-          updates,
-          networkFee,
-          'The network fee changed. Review the removal again.'
-        ),
-      };
+      return {txid: await sendIdentityUpdates(api, chainTicker, updates, networkFee, 'removal')};
     }
   );
 

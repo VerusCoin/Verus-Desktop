@@ -1,7 +1,6 @@
 import {
   GenericRequest,
   IDENTITY_FLAG_TOKENIZED_CONTROL,
-  IdentityUpdateRequestDetails,
   R_ADDR_VERSION,
   toBase58Check,
 } from 'verus-typescript-primitives';
@@ -20,6 +19,8 @@ import {
   assertAuthorizationCredentialsComplete,
 } from '../../../../utils/credentials/sealedCredentials';
 import {requiresSharedStorage} from '../../../../utils/requestRules';
+import {updateOf} from '../../identity/identityUpdateHelpers';
+import {identityWithPending, walletIdentities} from '../daemonHelpers';
 
 const NOT_USABLE = 'Authorization requires confirmed, active identities without tokenized control.';
 const NOT_INDEPENDENT =
@@ -58,17 +59,6 @@ interface StorageContext {
 
 export const grantIDOf = (entry: {record: {data: {grantID: string}}}): string =>
   entry.record.data.grantID.toLowerCase();
-
-export const updateOf = (identity: {name: string; parent: string}, changes: object): object => {
-  const detail = IdentityUpdateRequestDetails.fromCLIJson({
-    name: identity.name,
-    parent: identity.parent,
-    ...changes,
-  } as Parameters<typeof IdentityUpdateRequestDetails.fromCLIJson>[0]);
-  detail.identity.name = detail.identity.name + '@';
-
-  return detail.toCLIJson();
-};
 
 const keyIDsOf = ({identity}: IdentityRevision): string[] => [
   ...getIdentityPrimaryKeyIDs(identity.primaryaddresses, identity.minimumsignatures),
@@ -222,8 +212,7 @@ export const storageApproval = (api: any) => {
     if (!requiresSharedStorage(request)) throw new Error(STORAGE_NOT_ASKED);
 
     const context = await contextOf(coin, request, userID);
-    const listed: Array<{identity: {identityaddress: string}}> =
-      (await api.native.callDaemon(coin, 'listidentities', [true, false, false])) ?? [];
+    const listed = await walletIdentities<{identity: {identityaddress: string}}>(api, coin);
     const identityIDs = new Set([
       ...context.shared,
       ...listed.map(({identity}) => identity.identityaddress),
@@ -276,8 +265,7 @@ export const storageApproval = (api: any) => {
         throw new Error(STORAGE_AS_AUTHORITY);
       }
 
-      const pending = await api.native.callDaemon(coin, 'getidentity', [storageID, -1]);
-      if (!pending?.identity) throw new Error(`No identity found for ${storageID}.`);
+      const pending = await identityWithPending(api, coin, storageID);
 
       const held = keyIDsOf(pending);
       const missing = context.appKeys.filter(key => !held.includes(key));

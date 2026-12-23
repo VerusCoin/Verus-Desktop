@@ -132,30 +132,3 @@ export const identityUpdatesFees = async (
 export const assertApprovedFee = (approved: unknown, current: unknown, action: string): void => {
   if (approved !== current) throw new Error(`The network fee changed. Review the ${action} again.`);
 };
-
-export const sendIdentityUpdates = async (
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  api: any,
-  coin: string,
-  updates: object[],
-  approvedNetworkFee: unknown,
-  action: string
-): Promise<string | null> => {
-  const {summary, offers} = await identityUpdatesFees(api, coin, updates);
-  assertApprovedFee(approvedNetworkFee, summary.label, action);
-
-  let txid: string | null = null;
-  for (const [index, jsonidentity] of updates.entries()) {
-    txid = await api.native.update_identity(
-      coin,
-      jsonidentity,
-      false,
-      false,
-      offers[index],
-      undefined,
-      {redactLogs: true}
-    );
-  }
-
-  return txid;
-};

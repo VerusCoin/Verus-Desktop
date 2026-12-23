@@ -6,13 +6,13 @@ import {
   deriveAppAuthorizationStorageManifest,
   GenericRequest,
   IDENTITY_CREDENTIAL,
-  IdentityUpdateRequestDetails,
 } from 'verus-typescript-primitives';
 
 import {appAuthorizationChecks} from '../../../../utils/appAuthorization';
 import {consentRoute, withClaim} from '../../../../utils/consentRoute';
 import {requiresSharedStorage} from '../../../../utils/requestRules';
-import {identityUpdatesFees, sendIdentityUpdates} from '../networkFees';
+import {sendIdentityUpdates, updateDetailOf} from '../../identity/identityUpdateHelpers';
+import {identityUpdatesFees} from '../networkFees';
 
 import {storageApproval} from './storageApproval';
 
@@ -106,15 +106,13 @@ export default (api: any) => {
         : {}),
     });
 
-    const detail = IdentityUpdateRequestDetails.fromCLIJson({
-      name: user.identity.name,
-      parent: user.identity.parent,
+    const detail = updateDetailOf(user.identity, {
       contentmultimap: {
         [IDENTITY_CREDENTIAL.vdxfid]: [record, ...bindings].map(item => ({
           [DATA_TYPE_OBJECT_CREDENTIAL.vdxfid]: item.toCredential().toJson(),
         })),
       },
-    } as Parameters<typeof IdentityUpdateRequestDetails.fromCLIJson>[0]);
+    });
 
     return {
       grantID,
@@ -162,13 +160,7 @@ export default (api: any) => {
     if (state.existing != null) return approvedAnswer(state);
 
     const {grantID, storageIDs, updates} = await approvalUpdatesOf(coin, request, state, selected);
-    const txid = await sendIdentityUpdates(
-      api,
-      coin,
-      updates,
-      approvedNetworkFee,
-      'The network fee changed. Review the update again.'
-    );
+    const txid = await sendIdentityUpdates(api, coin, updates, approvedNetworkFee, 'update');
 
     return {grantID, txid, storageIDs};
   };
