@@ -5,8 +5,7 @@ import {
   SpendableKeyDetailsOrdinalVDXFObject,
 } from 'verus-typescript-primitives';
 
-import {route} from '../../../../utils/consentRoute';
-import {assertRootSystem} from '../../../../utils/genericRequest';
+import {mainRoute} from '../../../../utils/consentRoute';
 
 import {ENTROPY_LEN, randomBytesAsync, saltedEncrypt} from './spendableKeyHelpers';
 
@@ -67,15 +66,11 @@ export default (api: any) => {
     };
   };
 
-  route(
+  mainRoute(
     api,
     '/native/verusid/giftcard/create_spendable_key',
-    ({chainTicker, password}) => {
-      assertRootSystem(chainTicker, 'spendable key');
-
-      return api.native.verusid.giftcard.create_spendable_key(password);
-    },
-    true
+    {subject: 'spendable key'},
+    ({password}) => api.native.verusid.giftcard.create_spendable_key(password)
   );
 
   return api;

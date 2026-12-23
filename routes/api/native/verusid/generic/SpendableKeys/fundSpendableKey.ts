@@ -1,7 +1,7 @@
 import {GenericRequest, SpendableKeyDetailsOrdinalVDXFObject} from 'verus-typescript-primitives';
 import {VerusdRpcInterface} from 'verusd-rpc-ts-client';
 
-import {route, withPartialResults} from '../../../../utils/consentRoute';
+import {mainRoute, withPartialResults} from '../../../../utils/consentRoute';
 import {assertRootSystem} from '../../../../utils/genericRequest';
 
 import {
@@ -312,20 +312,20 @@ export default (api: any) => {
     return {results: await broadcastGiftCardFunding(api, plan, funding.address)};
   };
 
-  route(
+  mainRoute(
     api,
     '/native/verusid/giftcard/fund_spendable_key_preflight',
+    {subject: 'spendable key'},
     ({chainTicker, ...funding}) =>
-      api.native.verusid.giftcard.fund_spendable_key_preflight(chainTicker, funding),
-    true
+      api.native.verusid.giftcard.fund_spendable_key_preflight(chainTicker, funding)
   );
 
-  route(
+  mainRoute(
     api,
     '/native/verusid/giftcard/fund_spendable_key',
+    {subject: 'spendable key'},
     ({chainTicker, ...funding}) =>
-      withPartialResults(() => api.native.verusid.giftcard.fund_spendable_key(chainTicker, funding)),
-    true
+      withPartialResults(() => api.native.verusid.giftcard.fund_spendable_key(chainTicker, funding))
   );
 
   return api;

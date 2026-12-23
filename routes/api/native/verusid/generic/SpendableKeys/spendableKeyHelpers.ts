@@ -14,6 +14,7 @@ import {VRPC_ENDPOINTS} from '../../../../utils/constants/urls';
 import {assertSpendableKeyFormat} from '../../../../utils/requestRules';
 
 import {getCurrencyValueSats, IdentityResult, unwrapRpc} from '../daemonHelpers';
+import {STANDARD_FEE_SATS} from '../networkFees';
 
 // dev_options.ts uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -32,9 +33,9 @@ export const assertGiftIdentitySupported = (identity: {flags?: unknown}): void =
   if (reason) throw new Error(reason);
 };
 
-export const SPENDABLE_KEY_CLAIM_FEE_SATS = 10000n;
-export const SPENDABLE_KEY_CLAIM_NON_NATIVE_FEE_SATS = 20000n;
-export const SPENDABLE_KEY_CLAIM_IDENTITY_SWEEP_FEE_SATS = 20000n;
+export const SPENDABLE_KEY_CLAIM_FEE_SATS = STANDARD_FEE_SATS;
+export const SPENDABLE_KEY_CLAIM_NON_NATIVE_FEE_SATS = 2n * STANDARD_FEE_SATS;
+export const SPENDABLE_KEY_CLAIM_IDENTITY_SWEEP_FEE_SATS = 2n * STANDARD_FEE_SATS;
 
 const SALT_LEN = 16;
 const IV_LEN = 12;

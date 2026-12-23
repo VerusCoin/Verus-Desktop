@@ -1,6 +1,6 @@
 import {GenericRequest} from 'verus-typescript-primitives';
 
-import {route} from '../../../../utils/consentRoute';
+import {consentRoute} from '../../../../utils/consentRoute';
 import {assertIndex, parseGenericRequestHex} from '../../../../utils/genericRequest';
 
 import {spendableKeyDetailsOrdinalToMnemonic} from './spendableKeyHelpers';
@@ -22,16 +22,16 @@ export default (api: any) => {
     return {address: keys.pub};
   };
 
-  route(
+  consentRoute(
     api,
     '/native/verusid/generic/unlock_spendable_key',
+    {subject: 'spendable key'},
     ({request, detailIndex, password}) =>
       api.native.verusid.generic.unlock_spendable_key(
         parseGenericRequestHex(request),
         detailIndex,
         password
-      ),
-    true
+      )
   );
 
   return api;

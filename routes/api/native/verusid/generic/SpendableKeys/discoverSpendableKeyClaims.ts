@@ -3,13 +3,7 @@ import {VerusdRpcInterface} from 'verusd-rpc-ts-client';
 import {route} from '../../../../utils/consentRoute';
 import {assertRootSystem} from '../../../../utils/genericRequest';
 
-import {
-  getRootRpc,
-  IdentityDefinition,
-  IdentityResult,
-  satsToCoins,
-  unwrapRpc,
-} from '../daemonHelpers';
+import {getRootRpc, IdentityResult, satsToCoins, unwrapRpc} from '../daemonHelpers';
 import {
   addBalanceMap,
   AddressUtxo,
@@ -32,8 +26,25 @@ import {
   subtractBalanceMap,
   sumUtxoBalances,
   utxoKey,
-  validateLookupBinding,
 } from './spendableKeyHelpers';
+
+import {
+  enrichIdentityResults,
+  getIdentityAuthorityIssues,
+  getIdentityDisplayName,
+  getIdentityFromResult,
+  normalizeIdentityResults,
+} from './discoveredIdentities';
+import {
+  AddressDelta,
+  discoverGiftCardIdentityRedemptions,
+  getGiftCardClaimInfo,
+} from './giftCardRedemptions';
+
+export {getIdentityAuthorityIssues} from './discoveredIdentities';
+export type {IdentityAuthorityIssue} from './discoveredIdentities';
+export {getGiftCardClaimInfo} from './giftCardRedemptions';
+export type {GiftCardClaimInfo} from './giftCardRedemptions';
 
 // dev_options.ts uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -45,26 +56,6 @@ export interface CurrencyClaim {
   currencyId: string;
   name: string;
   satoshis: bigint;
-}
-
-interface AddressDelta {
-  satoshis: number;
-  txid: string;
-  index: number;
-  blockindex: number;
-  height: number;
-  spending?: boolean;
-  blocktime?: number;
-  currencyvalues?: Record<string, number>;
-  sent?: {outputs: Array<{addresses: string | string[]}>};
-}
-
-export interface GiftCardClaimInfo {
-  txid: string;
-  height: number;
-  claimedAt: number | null;
-  claimedByAddresses: string[];
-  identities: string[];
 }
 
 // Dry run of the claim's fee choices, so the shown balances are what the claim will deliver.
@@ -112,137 +103,6 @@ const getDisplayFeeSats = (
 
   return displayFeeSats;
 };
-
-const getIdentityFromResult = (result: IdentityResult): IdentityDefinition =>
-  result.identity ?? result;
-
-const getIdentityDisplayName = (
-  result: IdentityResult,
-  identity: IdentityDefinition,
-  systemId: string
-): string | undefined => {
-  if (result.fullyqualifiedname || result.friendlyname) {
-    return result.fullyqualifiedname || result.friendlyname;
-  }
-
-  if (identity.fullyqualifiedname || identity.friendlyname) {
-    return identity.fullyqualifiedname || identity.friendlyname;
-  }
-
-  if (identity.name && (identity.parent == null || identity.parent === systemId)) {
-    return `${identity.name}@`;
-  }
-
-  return undefined;
-};
-
-const normalizeIdentityResults = (result?: IdentityResult | IdentityResult[] | null) => {
-  if (result == null) return [];
-
-  return (Array.isArray(result) ? result : [result])
-    .filter(identityResult => identityResult != null)
-    .map(identityResult => ({
-      ...identityResult,
-      txid: identityResult.txout?.txid || identityResult.txid,
-      vout:
-        identityResult.txout?.voutnum == null ? identityResult.vout : identityResult.txout.voutnum,
-    }));
-};
-
-const enrichIdentityResult = async (
-  rpc: VerusdRpcInterface,
-  systemName: string,
-  identityResult: IdentityResult
-): Promise<IdentityResult | null> => {
-  const identityAddress = getIdentityFromResult(identityResult)?.identityaddress;
-
-  if (!identityAddress) return null;
-
-  try {
-    const directResult = (unwrapRpc(await rpc.getIdentity(identityAddress)) ??
-      {}) as IdentityResult;
-
-    validateLookupBinding(
-      systemName,
-      identityAddress,
-      directResult.identity?.identityaddress,
-      directResult.fullyqualifiedname
-    );
-
-    return {
-      ...identityResult,
-      ...directResult,
-      identity: getIdentityFromResult(directResult),
-    };
-  } catch (e) {
-    console.warn(e instanceof Error ? e.message : e);
-    return null;
-  }
-};
-
-export interface IdentityAuthorityIssue {
-  label: 'Recovery ID' | 'Revocation ID';
-  authority: string;
-  authorityDisplay: string;
-}
-
-const getAuthorityDisplayName = async (
-  rpc: VerusdRpcInterface,
-  systemName: string,
-  authority: string
-): Promise<string> => {
-  try {
-    const result = (unwrapRpc(await rpc.getIdentity(authority)) ?? {}) as IdentityResult;
-
-    validateLookupBinding(
-      systemName,
-      authority,
-      result.identity?.identityaddress,
-      result.fullyqualifiedname
-    );
-
-    return result.fullyqualifiedname || authority;
-  } catch (e) {
-    console.warn(e instanceof Error ? e.message : e);
-    return authority;
-  }
-};
-
-// Mobile's getIdentityAuthorityIssues: another identity that can still recover or revoke this
-// one after it is claimed. The claim screen names each one in a warning.
-export const getIdentityAuthorityIssues = async (
-  rpc: VerusdRpcInterface,
-  systemName: string,
-  claim: IdentityClaim
-): Promise<IdentityAuthorityIssue[]> => {
-  const identity = getIdentityFromResult(claim.result);
-  const authorities: [IdentityAuthorityIssue['label'], string | undefined][] = [
-    ['Recovery ID', identity.recoveryauthority],
-    ['Revocation ID', identity.revocationauthority],
-  ];
-  const issues: IdentityAuthorityIssue[] = [];
-
-  for (const [label, authority] of authorities) {
-    if (!authority || authority === claim.identityAddress) continue;
-
-    issues.push({
-      label,
-      authority,
-      authorityDisplay: await getAuthorityDisplayName(rpc, systemName, authority),
-    });
-  }
-
-  return issues;
-};
-
-const enrichIdentityResults = async (
-  rpc: VerusdRpcInterface,
-  systemName: string,
-  identityResults: IdentityResult[]
-): Promise<IdentityResult[]> =>
-  (
-    await Promise.all(identityResults.map(result => enrichIdentityResult(rpc, systemName, result)))
-  ).filter((result): result is IdentityResult => result != null);
 
 const getClaimableIdentities = (
   identityResults: IdentityResult[],
@@ -422,114 +282,6 @@ export const discoverSpendableKeyClaims = async (
   return {utxos: spendableUtxos, currencies, identities, identityLookupError};
 };
 
-const getDeltaTime = (delta: AddressDelta): number | null =>
-  delta.blocktime ? delta.blocktime * 1000 : null;
-
-const isClaimDelta = (delta: AddressDelta): boolean =>
-  delta.satoshis < 0 || Object.values(delta.currencyvalues ?? {}).some(value => Number(value) < 0);
-
-const compareClaimDeltas = (a: AddressDelta, b: AddressDelta): number =>
-  (getDeltaTime(a) ?? 0) - (getDeltaTime(b) ?? 0) ||
-  a.height - b.height ||
-  a.blockindex - b.blockindex ||
-  a.index - b.index;
-
-const getClaimedByAddresses = (delta: AddressDelta, claimAddress: string): string[] => [
-  ...new Set(
-    (delta.sent?.outputs ?? [])
-      .flatMap(output => (Array.isArray(output.addresses) ? output.addresses : [output.addresses]))
-      .filter(address => address && address !== claimAddress)
-  ),
-];
-
-const getBlockClaimTime = async (
-  rpc: VerusdRpcInterface,
-  height?: number
-): Promise<number | null> => {
-  if (!height) return null;
-
-  const blockRes = await rpc.getBlock(String(height));
-
-  if (blockRes.error || typeof blockRes.result === 'string') return null;
-
-  return blockRes.result.time ? blockRes.result.time * 1000 : null;
-};
-
-// Mobile's discoverGiftCardIdentityRedemptions: an ID that was on the card and now has other
-// primary addresses was claimed. A VerusID moving leaves nothing at the card's address.
-const discoverGiftCardIdentityRedemptions = async (
-  rpc: VerusdRpcInterface,
-  claimAddress: string,
-  expectedIdentities: string[],
-  identities: IdentityClaim[]
-): Promise<GiftCardClaimInfo[]> => {
-  const redemptions: GiftCardClaimInfo[] = [];
-
-  for (const identityAddress of expectedIdentities) {
-    if (identities.some(identity => identity.identityAddress === identityAddress)) continue;
-
-    try {
-      const result = unwrapRpc(await rpc.getIdentity(identityAddress)) as IdentityResult;
-      const claimedByAddresses = (getIdentityFromResult(result).primaryaddresses ?? []).filter(
-        address => address !== claimAddress
-      );
-
-      if (claimedByAddresses.length === 0) continue;
-
-      redemptions.push({
-        txid: result.txid ?? '',
-        height: Number(result.blockheight ?? 0),
-        claimedAt: await getBlockClaimTime(rpc, result.blockheight),
-        claimedByAddresses,
-        identities: [identityAddress],
-      });
-    } catch (e) {
-      console.warn(e instanceof Error ? e.message : e);
-    }
-  }
-
-  return redemptions;
-};
-
-// Mobile's getGiftCardClaimInfo: the latest claim and everyone who claimed. A claim's outputs also
-// list the moved IDs themselves, so those are left out.
-export const getGiftCardClaimInfo = (
-  deltas: AddressDelta[],
-  claimAddress: string,
-  identityClaims: GiftCardClaimInfo[] = []
-): GiftCardClaimInfo | null => {
-  const claimDelta = deltas.filter(isClaimDelta).sort(compareClaimDeltas).pop();
-  const claims = [...identityClaims];
-
-  if (claimDelta != null) {
-    claims.push({
-      txid: claimDelta.txid,
-      height: claimDelta.height,
-      claimedAt: getDeltaTime(claimDelta),
-      claimedByAddresses: getClaimedByAddresses(claimDelta, claimAddress),
-      identities: [],
-    });
-  }
-
-  if (claims.length === 0) return null;
-
-  const identities = claims.flatMap(claim => claim.identities);
-  const latest = claims.reduce((a, b) =>
-    (b.claimedAt ?? 0) > (a.claimedAt ?? 0) ||
-    ((b.claimedAt ?? 0) === (a.claimedAt ?? 0) && b.height > a.height)
-      ? b
-      : a
-  );
-
-  return {
-    ...latest,
-    claimedByAddresses: [...new Set(claims.flatMap(claim => claim.claimedByAddresses))].filter(
-      address => !identities.includes(address)
-    ),
-    identities,
-  };
-};
-
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default (api: any) => {
   api.native.verusid.generic.discover_spendable_key_claims = async (
@@ -596,7 +348,8 @@ export default (api: any) => {
         address,
         subtractDisplayFees,
         Array.isArray(expectedIdentities) ? expectedIdentities : []
-      )
+      ),
+    true
   );
 
   return api;
