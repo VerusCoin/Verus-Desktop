@@ -21,8 +21,6 @@ module.exports = api => {
   require('./generic/verifyGenericRequest').default(api);
   require('./generic/signGenericResponse').default(api);
   require('./generic/AppEncryption/executeAppEncryptionRequest').default(api);
-  require('./generic/AppEncryption/encryptAppEncryptionResponse').default(api);
-  require('./generic/encryptGenericResponseDetails').default(api);
   require('./generic/SpendableKeys/unlockSpendableKey').default(api);
   require('./generic/SpendableKeys/discoverSpendableKeyClaims').default(api);
   require('./generic/SpendableKeys/claimSpendableKey').default(api);

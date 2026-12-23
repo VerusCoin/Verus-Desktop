@@ -10,6 +10,7 @@ const {
   GenericRequest,
   GenericResponse,
 } = require("verus-typescript-primitives");
+const { isRemovalKey, toRemoval } = require("../utils/credentials/credentialBucketPolicy");
 
 const IRREVERSIBLE_AUTH_SETTING = "requireNativeAuthForIrreversibleActions";
 const MAIN_APPLICATION_ID = "VERUS_DESKTOP_MAIN";
@@ -111,7 +112,7 @@ const IRREVERSIBLE_ROUTE_SPECS = Object.freeze({
   ),
   "/native/verusid/generic/approve_app_authorization": spec(
     "Approve an app's delegate to send you requests",
-    ["chainTicker", "identity", "networkFee"],
+    ["chainTicker", "identity", "storageIDs", "networkFee"],
     {
       allowedCallerIds: [LOGIN_CONSENT_APPLICATION_ID],
       alwaysRestrictCaller: true,
@@ -119,7 +120,7 @@ const IRREVERSIBLE_ROUTE_SPECS = Object.freeze({
   ),
   "/native/verusid/generic/remove_connected_app": spec(
     "Remove an app's access to your VerusID",
-    ["identity", "appID", "delegateID", "networkFee"],
+    ["identity", "appID", "delegateID", "storageID", "networkFee"],
     {
       allowedCallerIds: [MAIN_APPLICATION_ID],
       alwaysRestrictCaller: true,
@@ -551,6 +552,32 @@ const formatDataPacketDetails = (body, failOnTruncation) => {
   return formatActionDetails(summary, [], { failOnTruncation });
 };
 
+const UNRECOGNIZED_REMOVAL = "Unrecognized removal data";
+const KEY_REMOVALS = new Map([
+  [1, "one current matching value"],
+  [2, "all current matching values"],
+  [3, "all current values"],
+]);
+
+const removalsOf = (content) => {
+  if (!isPlainObject(content)) return [];
+
+  return Object.keys(content)
+    .filter(isRemovalKey)
+    .flatMap((key) => content[key])
+    .map((value) => {
+      try {
+        const removal = toRemoval(Array.isArray(value) ? value[0] : value);
+
+        return removal.clearMap
+          ? "Clear all current identity content"
+          : `Remove ${KEY_REMOVALS.get(removal.action)} under ${removal.entryKey}`;
+      } catch {
+        return UNRECOGNIZED_REMOVAL;
+      }
+    });
+};
+
 // Shows what the update changes. Content is listed by key, not value, so a large update still
 // fits the prompt; the payload fingerprint covers all of it.
 const formatIdentityUpdateDetails = (body, failOnTruncation) => {
@@ -574,8 +601,17 @@ const formatIdentityUpdateDetails = (body, failOnTruncation) => {
   for (const [shownName, field] of [["contentKeys", "contentmultimap"], ["contentMapKeys", "contentmap"]]) {
     if (isPlainObject(identity[field])) summary[shownName] = Object.keys(identity[field]).sort();
   }
+  const removals = removalsOf(identity.contentmultimap);
+  if (removals.length > 0) summary.removals = removals;
   if (isPlainObject(detail.signdatamap)) {
-    summary.signedDataKeys = Object.keys(detail.signdatamap).sort();
+    summary.uploads = Object.fromEntries(
+      Object.keys(detail.signdatamap)
+        .sort()
+        .map((key) => {
+          const reader = isPlainObject(detail.signdatamap[key]) ? detail.signdatamap[key].encrypttoaddress : undefined;
+          return [key, typeof reader === "string" ? `Private: ${reader}` : "Publicly readable"];
+        })
+    );
   }
   summary.canonicalPayloadFingerprint = createCanonicalPayloadFingerprint(body);
 

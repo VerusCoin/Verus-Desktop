@@ -69,7 +69,7 @@ export default (api: any) => {
   consentRoute(
     api,
     '/native/verusid/generic/sign_data_packet',
-    {subject: 'data packet', encrypted: true},
+    {subject: 'data packet'},
     ({chainTicker, request, detailIndex, objectIndex, address}, req) => {
       const details = getDataPacketDetails(parseGenericRequestHex(request), detailIndex);
       assertIndex(objectIndex, 'data packet item');

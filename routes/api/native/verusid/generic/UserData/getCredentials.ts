@@ -161,7 +161,7 @@ export default (api: any) => {
   consentRoute(
     api,
     '/native/get_credentials_by_scope',
-    {subject: 'saved logins request', encrypted: true, chainKey: 'coin'},
+    {subject: 'saved logins request', chainKey: 'coin'},
     async ({coin, address, scope}) => {
       if (!api.genericRequestUi.hasPendingCredentialScope(scope)) {
         throw new Error('No focused login-consent request is pending for this scope');

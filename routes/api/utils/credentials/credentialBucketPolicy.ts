@@ -15,10 +15,12 @@ import {
   VdxfUniValue,
 } from 'verus-typescript-primitives';
 
+import {isIAddress} from '../addresses';
 import {isKnownVdxfKey} from '../knownVdxfKeys';
 import {credentialBucketOf} from './credentialBucket';
 
-interface Removal {
+export interface Removal {
+  action: number;
   clearMap?: boolean;
   entryKey?: string;
 }
@@ -109,7 +111,18 @@ export const assertNoAppAuthorizationCredentials = (input: unknown): void => {
   visit(input);
 };
 
-const toRemoval = (value: unknown, depth = 0): Removal => {
+export const isRemovalKey = (key: string): boolean => {
+  if (key === REMOVE_KEY) return true;
+  if (!key.includes('::')) return false;
+
+  try {
+    return getDataKey(key).id === REMOVE_KEY;
+  } catch {
+    return false;
+  }
+};
+
+export const toRemoval = (value: unknown, depth = 0): Removal => {
   if (depth > MAX_REVIEW_DEPTH) throw unverifiableRemoval();
   let removal: ContentMultiMapRemove;
 
@@ -140,7 +153,9 @@ const toRemoval = (value: unknown, depth = 0): Removal => {
     throw unverifiableRemoval();
   }
 
-  if (action === ContentMultiMapRemove.ACTION_CLEAR_MAP.toNumber()) return {clearMap: true};
+  if (action === ContentMultiMapRemove.ACTION_CLEAR_MAP.toNumber()) {
+    return {action, clearMap: true};
+  }
   if (
     action !== ContentMultiMapRemove.ACTION_REMOVE_ONE_KEYVALUE.toNumber() &&
     action !== ContentMultiMapRemove.ACTION_REMOVE_ALL_KEYVALUE.toNumber() &&
@@ -149,15 +164,12 @@ const toRemoval = (value: unknown, depth = 0): Removal => {
     throw unverifiableRemoval();
   }
 
-  try {
-    const decoded = fromBase58Check(removal.entryKey as string);
-    if (decoded.version !== I_ADDR_VERSION || decoded.hash.length !== 20) {
-      throw unverifiableRemoval();
-    }
-    return {entryKey: toBase58Check(decoded.hash, I_ADDR_VERSION)};
-  } catch {
-    throw unverifiableRemoval();
-  }
+  if (!isIAddress(removal.entryKey)) throw unverifiableRemoval();
+
+  return {
+    action,
+    entryKey: toBase58Check(fromBase58Check(removal.entryKey as string).hash, I_ADDR_VERSION),
+  };
 };
 
 const wrapperEntries = (value: VdxfUniValue): [string, unknown][] =>

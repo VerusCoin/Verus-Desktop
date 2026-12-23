@@ -4,6 +4,7 @@ import {
   GenericRequest,
   getDataKey,
   IdentityUpdateRequestDetails,
+  IdentityUpdateRequestOrdinalVDXFObject,
   NULL_I_ADDR,
 } from 'verus-typescript-primitives';
 
@@ -23,6 +24,18 @@ const namespaceOf = (uri: string): {id: string; nsid: string} => {
 
   return {id, nsid: namespace};
 };
+
+const signedNames = (request: GenericRequest): Map<string, string> =>
+  new Map(
+    request.details
+      .filter(
+        (item): item is IdentityUpdateRequestOrdinalVDXFObject =>
+          item instanceof IdentityUpdateRequestOrdinalVDXFObject
+      )
+      .flatMap(item => item.data.getContentMultiMapKeys())
+      .filter(key => key.includes('::'))
+      .map(key => [namespaceOf(key).id, key])
+  );
 
 const declaredKeys = (
   identity: {identityaddress?: string; contentmultimap?: Record<string, unknown>} | undefined,
@@ -84,8 +97,10 @@ export const identityUpdateNamespaces = (api: any) => {
     let appKeys: Map<string, string> | undefined;
     let needsGrant = false;
     const resolved = new Set<string>();
+    const names = signedNames(request);
 
-    for (const key of new Set(detail.getContentMultiMapKeys())) {
+    for (const listed of new Set(detail.getContentMultiMapKeys())) {
+      const key = names.get(listed) ?? listed;
       let nsid: string | undefined;
 
       if (key.includes('::')) {

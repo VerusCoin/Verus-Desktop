@@ -18,7 +18,10 @@ import {
 import {encryptCredentialsInContentMultiMap} from '../../../utils/credentials/encryptCredentials';
 import {assertRootSystem, assertWalletCanSign} from '../../../utils/genericRequest';
 import {identityUpdateNamespaces} from '../../../utils/identityUpdateNamespaces';
-import {identityUpdatesFees, sendIdentityUpdates} from '../generic/networkFees';
+import {assertSupportedIdentityUpdate} from '../../../utils/requestRules';
+import {identityUpdatesFees} from '../generic/networkFees';
+
+import {sendIdentityUpdates} from './identityUpdateHelpers';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {assertValidSignatureRule} = require('../../identityUpdatePolicy');
@@ -94,9 +97,7 @@ module.exports = (api: any) => {
     }
 
     // Like Verus Mobile, saved logins are only encrypted from the identity's content, never as an upload.
-    if (detail.containsSignData() && detail.signDataMap?.hasAddress(IDENTITY_CREDENTIAL.vdxfid)) {
-      throw new Error('Encrypted credentials in signDataMap are not supported.');
-    }
+    assertSupportedIdentityUpdate(detail);
 
     if (!approvalRecords) assertNoAppAuthorizationCredentials(detail);
 
@@ -155,13 +156,7 @@ module.exports = (api: any) => {
     request?: GenericRequest
   ) => {
     const jsonidentity = await prepareIdentityUpdate(coin, detail, false, request);
-    const txid = await sendIdentityUpdates(
-      api,
-      coin,
-      [jsonidentity],
-      approvedNetworkFee,
-      'The network fee changed. Review the update again.'
-    );
+    const txid = await sendIdentityUpdates(api, coin, [jsonidentity], approvedNetworkFee, 'update');
 
     return {txid: txid};
   };
