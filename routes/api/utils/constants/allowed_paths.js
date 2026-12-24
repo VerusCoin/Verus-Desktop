@@ -1,5 +1,6 @@
 // Identities
 const NAME_COMMITMENTS = 'nameCommits.json'
+const DELEGATED_OPERATIONS = 'delegatedOperations.json'
 
 // API Secrets
 const BUILTIN_SECRET = 'builtinsecret.json'
@@ -14,6 +15,7 @@ const UPDATE_LOG = 'updatelog.json'
 
 const ALLOWED_PATHS_ARR = [
   NAME_COMMITMENTS,
+  DELEGATED_OPERATIONS,
   CURRENCY_BLACKLIST,
   CURRENCY_GRAYLIST,
   CURRENCY_WHITELIST,
@@ -23,6 +25,7 @@ const ALLOWED_PATHS_ARR = [
 
 module.exports = {
   NAME_COMMITMENTS,
+  DELEGATED_OPERATIONS,
   CURRENCY_BLACKLIST,
   CURRENCY_GRAYLIST,
   CURRENCY_WHITELIST,

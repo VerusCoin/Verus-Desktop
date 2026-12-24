@@ -102,6 +102,7 @@ module.exports = (api) => {
 
   api = require('./currencyData')(api)
   api = require('./nameCommitments')(api)
+  api = require('./delegatedOperations')(api)
   api = require('./backup')(api)
   api = require('./updateLog')(api)
   api = require('./secrets')(api)

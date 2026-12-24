@@ -83,7 +83,7 @@ describe("security dependency compatibility", () => {
     const baseUrl = `http://127.0.0.1:${applicationPort}`;
 
     try {
-      assert.strictEqual(axios.VERSION, "1.18.0");
+      assert.strictEqual(axios.VERSION, "1.22.0");
 
       const postResponse = await axios.post(
         `${baseUrl}/rpc`,
@@ -118,7 +118,7 @@ describe("security dependency compatibility", () => {
   });
 
   it("preserves the system information calls used by diagnostics", async () => {
-    assert.strictEqual(systeminformation.version(), "5.31.7");
+    assert.strictEqual(systeminformation.version(), "5.33.33");
 
     const staticData = await systeminformation.getStaticData();
     assert.ok(staticData && typeof staticData === "object");
