@@ -7969,6 +7969,22 @@ verror@^1.10.0:
     react-native-cache "git+https://github.com/michaeltout/react-native-cache.git"
     web3 "1.10.0"
 
+"verus_bridgekeeper@git+https://github.com/VerusCoin/verusbridgekeeper.git#b2a854197e3f5ada5ec3f2b4c600ef82ae3aaeda":
+  version "1.0.8"
+  resolved "git+https://github.com/VerusCoin/verusbridgekeeper.git#b2a854197e3f5ada5ec3f2b4c600ef82ae3aaeda"
+  dependencies:
+    async "^3.2.4"
+    axios "0.25.0"
+    base58check "^2.0.0"
+    bitgo-utxo-lib "git+https://github.com/VerusCoin/bitgo-utxo-lib.git"
+    blake2b-wasm "git+https://github.com/michaeltout/blake2b-wasm.git"
+    ethers "5.1.0"
+    ini "2.0.0"
+    json-bigint "1.0.0"
+    long "5.2.0"
+    react-native-cache "git+https://github.com/michaeltout/react-native-cache.git"
+    web3 "1.10.0"
+
 "verusd-rpc-ts-client@git+https://github.com/VerusCoin/verusd-rpc-ts-client":
   version "0.1.0"
   resolved "git+https://github.com/VerusCoin/verusd-rpc-ts-client#b558c4d14560eeaa697f84e4d53727214450423d"
