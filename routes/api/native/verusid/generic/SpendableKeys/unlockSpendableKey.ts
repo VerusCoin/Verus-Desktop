@@ -3,7 +3,7 @@ import {GenericRequest} from 'verus-typescript-primitives';
 import {consentRoute} from '../../../../utils/consentRoute';
 import {assertIndex, parseGenericRequestHex} from '../../../../utils/genericRequest';
 
-import {spendableKeyDetailsOrdinalToMnemonic} from './spendableKeyHelpers';
+import {giftCardOf, spendableKeyDetailsOrdinalToMnemonic} from './spendableKeyHelpers';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default (api: any) => {
@@ -14,7 +14,7 @@ export default (api: any) => {
   ): Promise<{address: string}> => {
     assertIndex(detailIndex, 'request details');
     const mnemonic = await spendableKeyDetailsOrdinalToMnemonic(
-      request.details[detailIndex],
+      giftCardOf(request, detailIndex),
       password
     );
     const keys = api.seedToWif(mnemonic, 'vrsc', true);

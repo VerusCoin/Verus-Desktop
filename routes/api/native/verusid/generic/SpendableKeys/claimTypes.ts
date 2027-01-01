@@ -55,4 +55,5 @@ export interface ClaimIdentityTarget {
   destinationAddress: string;
   privateAddress?: string;
   removePrivateAddress: boolean;
+  sweepToWallet?: boolean;
 }

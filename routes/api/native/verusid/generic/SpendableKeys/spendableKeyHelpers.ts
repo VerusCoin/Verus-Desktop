@@ -4,6 +4,8 @@ import {promisify} from 'util';
 import {smarttxs} from '@bitgo/utxo-lib';
 import {entropyToMnemonic} from 'bip39';
 import {
+  AppAuthorizationRequestOrdinalVDXFObject,
+  GenericRequest,
   IDENTITY_FLAG_TOKENIZED_CONTROL,
   SpendableKeyDetailsOrdinalVDXFObject,
   toIAddress,
@@ -93,6 +95,17 @@ const saltedDecrypt = async (password: string, blob: Buffer, iters: number): Pro
   decipher.setAuthTag(tag);
 
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+};
+
+export const isAuthorizationGift = (request: GenericRequest, detailIndex: number): boolean =>
+  request.details[detailIndex] instanceof AppAuthorizationRequestOrdinalVDXFObject;
+
+export const giftCardOf = (request: GenericRequest, detailIndex: number): unknown => {
+  const detail = request.details[detailIndex];
+
+  return detail instanceof AppAuthorizationRequestOrdinalVDXFObject && detail.data.gift != null
+    ? new SpendableKeyDetailsOrdinalVDXFObject({data: detail.data.gift})
+    : detail;
 };
 
 // The key's 24 words, decrypted with the claim password when the key is encrypted.

@@ -119,10 +119,9 @@ export const buildCombinedIdentityAndSweepTransaction = async ({
 
   // The card's funds only go to the identity when no one else can revoke or recover it.
   // Otherwise they go to the wallet's own address, like Verus Mobile.
-  const selfControlled = controlsClaimedIdentity(
-    updatableIdentity.identity,
-    identity.identityAddress
-  );
+  const selfControlled =
+    target.sweepToWallet !== true &&
+    controlsClaimedIdentity(updatableIdentity.identity, identity.identityAddress);
 
   const fundingUtxos = uniqueUtxos(availableUtxos);
   const {feeCoins, outputs} = getSweepOutputPlan({

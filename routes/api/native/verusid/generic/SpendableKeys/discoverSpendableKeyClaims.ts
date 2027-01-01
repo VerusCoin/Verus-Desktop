@@ -201,6 +201,7 @@ export const discoverSpendableKeyClaims = async (
   lookupIdentities = true
 ): Promise<{
   utxos: AddressUtxo[];
+  observedUtxos: AddressUtxo[];
   currencies: CurrencyClaim[];
   identities: IdentityClaim[];
   identityLookupError: string | null;
@@ -279,7 +280,7 @@ export const discoverSpendableKeyClaims = async (
     });
   }
 
-  return {utxos: spendableUtxos, currencies, identities, identityLookupError};
+  return {utxos: spendableUtxos, observedUtxos, currencies, identities, identityLookupError};
 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

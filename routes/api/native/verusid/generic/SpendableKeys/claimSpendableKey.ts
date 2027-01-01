@@ -5,10 +5,17 @@ import {isRAddress} from '../../../../utils/addresses';
 import {consentRoute, withPartialResults} from '../../../../utils/consentRoute';
 import {assertIndex} from '../../../../utils/genericRequest';
 
+import {authorizationGift, claimOrderOf} from '../AppAuthorization/authorizationGift';
+import {rememberClaimedGift} from '../AppAuthorization/giftSettlement';
 import {getRootRpc} from '../daemonHelpers';
 import {discoverSpendableKeyClaims} from './discoverSpendableKeyClaims';
 import {addFeeSats, assertApprovedFee, summarizeNetworkFees} from '../networkFees';
-import {spendableKeyDetailsOrdinalToMnemonic} from './spendableKeyHelpers';
+import {
+  getIdentityLookupRpc,
+  giftCardOf,
+  isAuthorizationGift,
+  spendableKeyDetailsOrdinalToMnemonic,
+} from './spendableKeyHelpers';
 
 import {broadcastSpendableKeyClaim} from './claimBroadcast';
 import {
@@ -31,6 +38,8 @@ const {ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('../../../../utils/constants/
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default (api: any) => {
+  const {assertUsable} = authorizationGift(api);
+
   // privateAddress: a z-address sets it on claimed IDs, null removes theirs, undefined keeps it.
   const planSpendableKeyClaim = async (
     request: GenericRequest,
@@ -49,8 +58,9 @@ export default (api: any) => {
     if (privateAddress) await assertWalletAddress(api, privateAddress);
     assertIndex(detailIndex, 'request details');
 
+    const forAuthorization = isAuthorizationGift(request, detailIndex);
     const mnemonic = await spendableKeyDetailsOrdinalToMnemonic(
-      request.details[detailIndex],
+      giftCardOf(request, detailIndex),
       password
     );
     // VRSC and VRSCTEST use the same address versions.
@@ -58,16 +68,18 @@ export default (api: any) => {
     //  scan through the daemon
     const rpc = getRootRpc(api);
     const verusId = new VerusIdInterface(ROOT_SYSTEM_ID, '', undefined, rpc.rpcRequestOverride);
-    const {utxos, currencies, identities} = await discoverSpendableKeyClaims(
+    const contents = await discoverSpendableKeyClaims(
       rpc,
       ROOT_SYSTEM_ID,
       ROOT_SYSTEM_NAME,
       keys.pub,
-      rpc,
+      forAuthorization ? getIdentityLookupRpc() : rpc,
       true,
       Array.isArray(expectedIdentities) ? expectedIdentities : [],
-      false
+      forAuthorization
     );
+    const {utxos, currencies, identities} = contents;
+    if (forAuthorization) await assertUsable(ROOT_SYSTEM_NAME, keys.pub, contents, privateAddress);
     assertExpectedCurrencies(currencies, expectedCurrencies);
     assertExpectedIdentities(identities, expectedIdentities);
     const transactions = await preflightSpendableKeyClaim({
@@ -79,12 +91,13 @@ export default (api: any) => {
         name: ROOT_SYSTEM_NAME,
         claimWif: keys.priv,
         utxos,
-        identities,
+        identities: forAuthorization ? claimOrderOf(identities) : identities,
       },
       target: {
         destinationAddress,
         privateAddress: privateAddress ?? undefined,
         removePrivateAddress: privateAddress === null,
+        sweepToWallet: forAuthorization,
       },
     });
     const feeSats = new Map<string, bigint>();
@@ -96,6 +109,14 @@ export default (api: any) => {
       verusId,
       transactions,
       networkFee: await summarizeNetworkFees(api, ROOT_SYSTEM_NAME, feeSats),
+      gift: forAuthorization
+        ? {
+            identities: identities.map(identity => identity.identityAddress),
+            sats:
+              (currencies.find(({currencyId}) => currencyId === ROOT_SYSTEM_ID)?.satoshis ?? 0n) -
+              (feeSats.get(ROOT_SYSTEM_ID) ?? 0n),
+          }
+        : null,
     };
   };
 
@@ -130,7 +151,7 @@ export default (api: any) => {
     expectedIdentities: string[],
     approvedNetworkFee: unknown
   ): Promise<{results: ClaimResult[]}> => {
-    const {rpc, verusId, transactions, networkFee} = await planSpendableKeyClaim(
+    const {rpc, verusId, transactions, networkFee, gift} = await planSpendableKeyClaim(
       request,
       detailIndex,
       password,
@@ -142,7 +163,10 @@ export default (api: any) => {
 
     assertApprovedFee(approvedNetworkFee, networkFee.label, 'claim');
 
-    return {results: await broadcastSpendableKeyClaim({rpc, verusId, transactions})};
+    const results = await broadcastSpendableKeyClaim({rpc, verusId, transactions});
+    if (gift != null) rememberClaimedGift(api, request, gift);
+
+    return {results};
   };
 
   consentRoute(
