@@ -21,6 +21,11 @@ export interface NetworkFeeSummary {
   label: string;
 }
 
+export interface UpdatePayment {
+  feeSats: Map<string, bigint>;
+  send(): Promise<unknown>;
+}
+
 export const addFeeSats = (
   totals: Map<string, bigint>,
   fees: Record<string, string | number | bigint> | undefined
@@ -104,12 +109,17 @@ export const identityUpdateFeeSats = async (
   return new Map([[ROOT_SYSTEM_ID, BigInt(Math.max(feeFactor, 1)) * STANDARD_FEE_SATS]]);
 };
 
-export const identityUpdatesFees = async (
+export const identityUpdatesFees = async <Payment extends UpdatePayment = UpdatePayment>(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   api: any,
   coin: string,
-  updates: object[]
-): Promise<{summary: NetworkFeeSummary; offers: Array<number | undefined>}> => {
+  updates: object[],
+  paymentOf?: (updateFees: Map<string, bigint> | null) => Promise<Payment | null>
+): Promise<{
+  summary: NetworkFeeSummary;
+  offers: Array<number | undefined>;
+  payment: Payment | null;
+}> => {
   const totals = new Map<string, bigint>();
   const offers: Array<number | undefined> = [];
   let known = true;
@@ -126,7 +136,28 @@ export const identityUpdatesFees = async (
     offers.push(offer == null ? undefined : Number(offer));
   }
 
-  return {summary: await summarizeNetworkFees(api, coin, known ? totals : null), offers};
+  const payment = paymentOf == null ? null : await paymentOf(known ? totals : null);
+  if (payment != null) addFeeSats(totals, Object.fromEntries(payment.feeSats));
+
+  return {summary: await summarizeNetworkFees(api, coin, known ? totals : null), offers, payment};
+};
+
+export const walletCanPay = async (
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  api: any,
+  coin: string,
+  {fees}: NetworkFeeSummary,
+  paymentSats = 0n
+): Promise<boolean> => {
+  const info = await api.native.callDaemon(coin, 'getwalletinfo', []);
+  const balance = getCurrencyValueSats(info?.balance ?? 0);
+  if (fees == null) return balance > paymentSats;
+
+  const native = fees
+    .filter(fee => fee.currency === ROOT_SYSTEM_ID)
+    .reduce((sum, fee) => sum + getCurrencyValueSats(fee.amount), 0n);
+
+  return balance >= native + paymentSats;
 };
 
 export const assertApprovedFee = (approved: unknown, current: unknown, action: string): void => {

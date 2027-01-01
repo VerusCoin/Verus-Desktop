@@ -1,6 +1,7 @@
 import {IdentityUpdateRequestDetails} from 'verus-typescript-primitives';
 
-import {assertApprovedFee, identityUpdatesFees} from '../generic/networkFees';
+import {waitForWalletTransaction} from '../generic/daemonHelpers';
+import {assertApprovedFee, identityUpdatesFees, UpdatePayment} from '../generic/networkFees';
 
 export const updateDetailOf = (
   identity: {name: string; parent: string},
@@ -19,15 +20,16 @@ export const updateOf = (identity: {name: string; parent: string}, changes: obje
   return detail.toCLIJson();
 };
 
-export const sendIdentityUpdates = async (
+export const sendUpdatesWithPayment = async <Payment extends UpdatePayment = UpdatePayment>(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   api: any,
   coin: string,
   updates: object[],
   approvedNetworkFee: unknown,
-  action: string
-): Promise<string | null> => {
-  const {summary, offers} = await identityUpdatesFees(api, coin, updates);
+  action: string,
+  paymentOf?: (updateFees: Map<string, bigint> | null) => Promise<Payment | null>
+): Promise<{txid: string | null; payment: Payment | null}> => {
+  const {summary, offers, payment} = await identityUpdatesFees(api, coin, updates, paymentOf);
   assertApprovedFee(approvedNetworkFee, summary.label, action);
 
   let txid: string | null = null;
@@ -41,7 +43,20 @@ export const sendIdentityUpdates = async (
       undefined,
       {redactLogs: true}
     );
+    if (index < updates.length - 1 || payment != null) {
+      await waitForWalletTransaction(api, coin, txid);
+    }
   }
 
-  return txid;
+  return {txid, payment};
 };
+
+export const sendIdentityUpdates = async (
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  api: any,
+  coin: string,
+  updates: object[],
+  approvedNetworkFee: unknown,
+  action: string
+): Promise<string | null> =>
+  (await sendUpdatesWithPayment(api, coin, updates, approvedNetworkFee, action)).txid;

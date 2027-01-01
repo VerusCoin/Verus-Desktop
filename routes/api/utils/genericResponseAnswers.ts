@@ -153,7 +153,7 @@ export const assertResponseAnswersRequest = (
       expect(
         new AuthenticationResponseOrdinalVDXFObject({
           data: new AuthenticationResponseDetails({
-            requestID: request.requestID ? request.requestID : detail.data.requestID,
+            requestID: request.requestID,
             ...(storageIdentities ? {storageIdentities} : {}),
           }),
         })

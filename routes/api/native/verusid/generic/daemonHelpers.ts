@@ -11,6 +11,8 @@ const {ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('../../../utils/constants/dev
 export const SATS = BigInt(SATOSHIS);
 const OPERATION_POLL_MS = 500;
 const OPERATION_POLL_LIMIT = 240;
+const WALLET_POLL_MS = 250;
+const WALLET_POLL_LIMIT = 40;
 
 export interface IdentityDefinition {
   identityaddress?: string;
@@ -72,6 +74,25 @@ export const dryRunSendCurrency = (
   outputs: object[]
 ): Promise<unknown> =>
   api.native.callDaemon(ROOT_SYSTEM_NAME, 'sendcurrency', [source, outputs, 0, 0, true]);
+
+export const waitForWalletTransaction = async (
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  api: any,
+  coin: string,
+  txid: unknown
+): Promise<void> => {
+  if (typeof txid !== 'string') return;
+
+  for (let i = 0; i < WALLET_POLL_LIMIT; i++) {
+    const listed = await api.native.callDaemon(coin, 'gettransaction', [txid]).then(
+      () => true,
+      () => false
+    );
+    if (listed) return;
+
+    await new Promise(resolve => setTimeout(resolve, WALLET_POLL_MS));
+  }
+};
 
 export const isConfirmedDaemonError = (error: unknown): boolean =>
   error != null &&
