@@ -110,9 +110,10 @@ const IRREVERSIBLE_ROUTE_SPECS = Object.freeze({
       alwaysRestrictCaller: true,
     }
   ),
+  // storage lists each shared storage identity with who will revoke and recover it.
   "/native/verusid/generic/approve_app_authorization": spec(
     "Approve an app's delegate to send you requests",
-    ["chainTicker", "identity", "storageIDs", "networkFee"],
+    ["chainTicker", "identity", "storage", "storageFunding", "networkFee"],
     {
       allowedCallerIds: [LOGIN_CONSENT_APPLICATION_ID],
       alwaysRestrictCaller: true,

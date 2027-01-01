@@ -670,7 +670,7 @@ if (!hasLock) {
 
     enforceDevToolsPolicy(mainWindow);
 
-    mainWindow.webContents.on('did-start-loading', () => api.signOut());
+    mainWindow.webContents.on('did-navigate', () => api.signOut());
 
     mainWindow.webContents.on('did-finish-load', () => {
       setTimeout(() => {

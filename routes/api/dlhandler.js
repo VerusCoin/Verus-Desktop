@@ -7,6 +7,7 @@ const {
 const {ROOT_SYSTEM_NAME} = require('./utils/constants/dev_options');
 const {SUPPORTED_V1_DLS, CALLBACK_HOST} = require('./utils/constants/supported_dls');
 const {assertRootSystem} = require('./utils/genericRequest');
+const {mainRoute} = require('./utils/consentRoute');
 
 module.exports = api => {
   api.dlhandler = urlstring => {
@@ -91,6 +92,10 @@ module.exports = api => {
       }
     },
     true
+  );
+
+  mainRoute(api, '/native/verusid/generic/open_request_link', {subject: 'request link'}, ({uri}) =>
+    api.dlhandler(uri)
   );
 
   return api;

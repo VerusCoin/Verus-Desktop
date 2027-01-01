@@ -1,5 +1,6 @@
 const fs = require('fs-extra');
 const { atomicWriteFileSync } = require("./utils/atomicFile");
+const { assertMainCaller } = require("./utils/genericRequest");
 
 const validateUsers = (users) => {
   if (!users || typeof users !== "object" || Array.isArray(users)) {
@@ -190,12 +191,24 @@ module.exports = (api) => {
    */
   api.setPost('/users/login', (req, res, next) => {
     const { id } = req.body
-    api.currentUser = id
 
-    res.send(JSON.stringify({
-      msg: 'success',
-      result: null,
-    }));
+    try {
+      assertMainCaller(req)
+      if (typeof id !== 'string' || !Object.prototype.hasOwnProperty.call(api.loadLocalUsers(), id)) {
+        throw new Error('Unknown profile.')
+      }
+      api.currentUser = id
+
+      res.send(JSON.stringify({
+        msg: 'success',
+        result: null,
+      }));
+    } catch (e) {
+      res.send(JSON.stringify({
+        msg: 'error',
+        result: e.message,
+      }));
+    }
   });
 
   api.signOut = () => {
