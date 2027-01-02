@@ -4,6 +4,10 @@ import {IdentityRevision, loadIdentityRevision, VerusIdInterface} from 'verusid-
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('../constants/dev_options');
 
+// The name to show for an identity: its full name, or the given address when there is none.
+export const fullNameOf = (revision: unknown, identityID: string): string =>
+  (revision as {fullyqualifiedname?: string} | null)?.fullyqualifiedname ?? identityID;
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const identityChecks = (api: any) => {
   const chainOf = () => {
@@ -22,6 +26,15 @@ export const identityChecks = (api: any) => {
 
   const revisionOf = (identityID: string): Promise<IdentityRevision> =>
     loadIdentityRevision(chainOf().source, {identityID, systemID: ROOT_SYSTEM_ID});
+
+  // Names an identity for display, falling back to its address when it cannot be read.
+  const nameOf = async (identityID: string): Promise<string> => {
+    try {
+      return fullNameOf(await revisionOf(identityID), identityID);
+    } catch {
+      return identityID;
+    }
+  };
 
   const delegateOf = async (request: GenericRequest) => {
     const {verusId, source} = chainOf();
@@ -47,7 +60,7 @@ export const identityChecks = (api: any) => {
     return {source, delegate, signed, current};
   };
 
-  return {chainOf, revisionOf, delegateOf};
+  return {chainOf, revisionOf, nameOf, delegateOf};
 };
 
 export type IdentityChecks = ReturnType<typeof identityChecks>;

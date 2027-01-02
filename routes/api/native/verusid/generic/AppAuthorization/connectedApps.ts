@@ -1,13 +1,13 @@
 import {ContentMultiMapRemove, ContentMultiMapRemoveKey} from 'verus-typescript-primitives';
 
-import {appAuthorizationChecks} from '../../../../utils/appAuthorization';
+import {appAuthorizationChecks, fullNameOf} from '../../../../utils/appAuthorization';
 import {mainRoute, messageOf} from '../../../../utils/consentRoute';
 import {assertWalletCanSign} from '../../../../utils/genericRequest';
 import {sendIdentityUpdates, updateOf} from '../../identity/identityUpdateHelpers';
 import {identityWithPending, walletIdentities} from '../daemonHelpers';
 import {identityUpdatesFees} from '../networkFees';
 
-import {grantIDOf} from './storageApproval';
+import {grantIDOf} from './storageContext';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {ROOT_SYSTEM_ID} = require('../../../../utils/constants/dev_options');
@@ -39,20 +39,15 @@ interface ConnectedApp {
   storage: StorageName[];
 }
 
-const nameOf = (revision: unknown, identityID: string): string =>
-  (revision as {fullyqualifiedname?: string} | null)?.fullyqualifiedname ?? identityID;
-
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default (api: any) => {
-  const {connectionsOf, pendingChangesOf, revisionOf, walletKeysOf} = appAuthorizationChecks(api);
+  const {connectionsOf, nameOf, pendingChangesOf, walletKeysOf} = appAuthorizationChecks(api);
 
-  const storageNameOf = async (identityID: string): Promise<StorageName> => {
-    try {
-      return {identityID, name: nameOf(await revisionOf(identityID), identityID)};
-    } catch {
-      return {identityID, name: identityID};
-    }
-  };
+  // A storage identity with the name the shared lookup gives it.
+  const storageNameOf = async (identityID: string): Promise<StorageName> => ({
+    identityID,
+    name: await nameOf(identityID),
+  });
 
   const storageUpdateOf = async (
     coin: string,
@@ -121,13 +116,13 @@ export default (api: any) => {
         storage.set(storageID, await storageNameOf(storageID));
       }
 
-      const appName = nameOf(identities.delegator, identities.appID);
+      const appName = fullNameOf(identities.delegator, identities.appID);
       appNames.set(grantIDOf(entry), appName);
       apps.set(key, {
         appID: identities.appID,
         appName,
         delegateID: identities.delegateID,
-        delegateName: nameOf(identities.delegate, identities.delegateID),
+        delegateName: fullNameOf(identities.delegate, identities.delegateID),
         storage: Array.from(storage.values()),
       });
     }

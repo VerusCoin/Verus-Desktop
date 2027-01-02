@@ -1,4 +1,5 @@
 import {
+  AppAuthorizationOfferRole,
   AppAuthorizationRequestDetails,
   AppAuthorizationRequestOrdinalVDXFObject,
   AppEncryptionRequestDetails,
@@ -48,8 +49,25 @@ const RECIPIENT_CONSTRAINT_TYPES = [
   RecipientConstraint.REQUIRED_PARENT,
 ];
 
+// The roles an app can offer an identity for, named as in the request format.
+const OFFER_ROLES = {
+  [AppAuthorizationOfferRole.STORAGE]: 'storage',
+  [AppAuthorizationOfferRole.AUTHORITY]: 'authority',
+  [AppAuthorizationOfferRole.REVOCATION]: 'revocation',
+  [AppAuthorizationOfferRole.RECOVERY]: 'recovery',
+} as const;
+
 type DetailRule = (detail: OrdinalVDXFObject, request: GenericRequest) => void;
 type Flags = IdentityUpdateRequestDetails['flags'];
+
+// A role by its name in OFFER_ROLES.
+export type OfferRole = (typeof OFFER_ROLES)[AppAuthorizationOfferRole];
+
+// One identity an app authorization offers, with the role the app suggests for it.
+export interface IdentityOffer {
+  role: OfferRole;
+  identityID: string;
+}
 
 const hasOnlyFlags = (flags: Flags, allowed: Flags): boolean =>
   !flags.isNeg() && flags.and(allowed).eq(flags);
@@ -267,21 +285,66 @@ const assertProvisionIdentityDetail: DetailRule = detail => {
 const assertSpendableKeyDetail: DetailRule = detail =>
   assertSpendableKeyFormat((detail as SpendableKeyDetailsOrdinalVDXFObject).data);
 
-export const requiresSharedStorage = (request: GenericRequest): boolean =>
-  request.details.some(
-    detail =>
-      detail instanceof AppAuthorizationRequestOrdinalVDXFObject &&
-      !detail.data.flags.and(AppAuthorizationRequestDetails.FLAG_REQUIRES_SHARED_STORAGE).isZero()
+// Finds the app authorization details of a request, when it has them.
+const authorizationOf = (request: GenericRequest): AppAuthorizationRequestDetails | undefined =>
+  request.details.find(
+    (detail): detail is AppAuthorizationRequestOrdinalVDXFObject =>
+      detail instanceof AppAuthorizationRequestOrdinalVDXFObject
+  )?.data;
+
+// True when the app authorization cannot be approved without shared storage.
+export const requiresSharedStorage = (request: GenericRequest): boolean => {
+  const flags = authorizationOf(request)?.flags;
+
+  return (
+    flags != null &&
+    !flags.and(AppAuthorizationRequestDetails.FLAG_REQUIRES_SHARED_STORAGE).isZero()
   );
+};
+
+// Lists every identity a request offers with its role, in the order the app gave them.
+export const identityOffersOf = (request: GenericRequest): IdentityOffer[] =>
+  (authorizationOf(request)?.offeredIdentities ?? []).map(offer => ({
+    role: OFFER_ROLES[offer.role],
+    identityID: offer.identity.toIAddress(),
+  }));
+
+// The identities offered for one role. Like Verus Mobile, offered storage has no other role.
+export const offeredFor = (request: GenericRequest, role: OfferRole): string[] => {
+  const offers = identityOffersOf(request);
+  // The offered identities with one role, as the app listed them.
+  const idsFor = (wanted: OfferRole): string[] =>
+    offers.filter(offer => offer.role === wanted).map(offer => offer.identityID);
+  const storage = idsFor('storage');
+
+  return [
+    ...new Set(role === 'storage' ? storage : idsFor(role).filter(id => !storage.includes(id))),
+  ];
+};
+
+// Storage can be shared when the request requires it or offers a storage identity.
+export const allowsSharedStorage = (request: GenericRequest): boolean =>
+  requiresSharedStorage(request) || offeredFor(request, 'storage').length > 0;
+
+export const hasAuthorizationGift = (request: GenericRequest): boolean =>
+  authorizationOf(request)?.gift != null;
 
 const assertAppAuthorizationDetail: DetailRule = (_detail, request) => {
   const {authorization} = validateAppAuthorizationRequest(request, {
     maxRequestBytes: MAX_APP_AUTHORIZATION_REQUEST_BYTES,
     maxGiftBytes: MAX_APP_AUTHORIZATION_GIFT_BYTES,
   });
-  const supported = AppAuthorizationRequestDetails.FLAG_REQUIRES_SHARED_STORAGE;
+  // Shared storage, offered identities and a gift are supported.
+  const supported = AppAuthorizationRequestDetails.FLAG_REQUIRES_SHARED_STORAGE.or(
+    AppAuthorizationRequestDetails.FLAG_CONTAINS_OFFERS
+  ).or(AppAuthorizationRequestDetails.FLAG_CONTAINS_GIFT);
   if (!hasOnlyFlags(authorization.flags, supported)) {
-    throw new Error('Gifts and offered identities are not supported by Verus Desktop yet.');
+    throw new Error('This app authorization asks for something Verus Desktop does not support.');
+  }
+  if (authorization.gift != null) assertSpendableKeyFormat(authorization.gift);
+  // An offer only names a chain when it is not the one the request is signed on.
+  if ((authorization.offeredIdentities ?? []).some(offer => offer.systemID != null)) {
+    throw new Error('Storage offered on another chain is not supported by Verus Desktop yet.');
   }
 };
 

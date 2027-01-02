@@ -9,29 +9,55 @@ import {
 } from 'verus-typescript-primitives';
 
 import {appAuthorizationChecks} from '../../../../utils/appAuthorization';
-import {consentRoute, withClaim} from '../../../../utils/consentRoute';
-import {requiresSharedStorage} from '../../../../utils/requestRules';
-import {sendIdentityUpdates, updateDetailOf} from '../../identity/identityUpdateHelpers';
-import {identityUpdatesFees} from '../networkFees';
+import {consentRoute, messageOf, withClaim} from '../../../../utils/consentRoute';
+import {
+  allowsSharedStorage,
+  hasAuthorizationGift,
+  identityOffersOf,
+  requiresSharedStorage,
+} from '../../../../utils/requestRules';
+import {sendUpdatesWithPayment, updateDetailOf} from '../../identity/identityUpdateHelpers';
+import {identityUpdatesFees, walletCanPay} from '../networkFees';
 
+import {assertApprovedFunding, giftSettlement} from './giftSettlement';
 import {storageApproval} from './storageApproval';
+import {StorageChoice} from './storageAuthorities';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {ROOT_SYSTEM_ID} = require('../../../../utils/constants/dev_options');
 
-const storageIDsOf = (given: unknown): string[] => {
-  if (given == null) return [];
-  if (!Array.isArray(given) || given.some(id => typeof id !== 'string')) {
-    throw new Error('Storage identities must be a list of identity addresses.');
-  }
+// What a caller is told when its storage choice is not in a shape Desktop reads.
+const BAD_STORAGE =
+  'Storage must be a list of identity addresses, each with the identities that revoke and recover it.';
 
-  return given;
+// Reads a caller's storage choice: an address alone, or one with its revocation and recovery picks.
+const storageChoicesOf = (given: unknown): StorageChoice[] => {
+  if (given == null) return [];
+  if (!Array.isArray(given)) throw new Error(BAD_STORAGE);
+
+  return given.map(entry => {
+    const choice = typeof entry === 'string' ? {storageID: entry} : entry;
+    const {storageID, revocationID, recoveryID} = (choice ?? {}) as Partial<StorageChoice>;
+    // A pick can be left out. One that is given has to be text.
+    const optionalID = (id: unknown): boolean => id == null || typeof id === 'string';
+
+    if (typeof storageID !== 'string' || !optionalID(revocationID) || !optionalID(recoveryID)) {
+      throw new Error(BAD_STORAGE);
+    }
+
+    return {
+      storageID,
+      ...(revocationID != null ? {revocationID} : {}),
+      ...(recoveryID != null ? {recoveryID} : {}),
+    };
+  });
 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default (api: any) => {
   const {
     revisionOf,
+    nameOf,
     delegateOf,
     assertHandshakeAdmitted,
     assertUserMayAct,
@@ -40,7 +66,8 @@ export default (api: any) => {
     pendingChangesOf,
     storageIdentitiesOf,
   } = appAuthorizationChecks(api);
-  const {candidatesOf, planOf} = storageApproval(api);
+  const {candidatesOf, planOf, sharedOf} = storageApproval(api);
+  const {settled, ownAuthoritiesOf, fundingOf} = giftSettlement(api);
 
   const approvalStateOf = async (coin: string, request: GenericRequest, identityID: string) => {
     await assertHandshakeAdmitted(request);
@@ -70,10 +97,11 @@ export default (api: any) => {
     coin: string,
     request: GenericRequest,
     {user, delegate, current, appID}: ApprovalState,
-    selected: string[]
+    selected: StorageChoice[]
   ) => {
     const identityID = user.identity.identityaddress;
-    const {storageIDs, updates} = await planOf(coin, request, user, selected);
+    const {storageIDs, updates, changes} = await planOf(coin, request, user, selected);
+    const gift = await ownAuthoritiesOf(coin, request, identityID, storageIDs);
     const app = await revisionOf(appID);
     const grantID = deriveAppAuthorizationGrantID(
       {systemID: ROOT_SYSTEM_ID, identityID},
@@ -107,6 +135,7 @@ export default (api: any) => {
     });
 
     const detail = updateDetailOf(user.identity, {
+      ...gift.user,
       contentmultimap: {
         [IDENTITY_CREDENTIAL.vdxfid]: [record, ...bindings].map(item => ({
           [DATA_TYPE_OBJECT_CREDENTIAL.vdxfid]: item.toCredential().toJson(),
@@ -117,10 +146,17 @@ export default (api: any) => {
     return {
       grantID,
       storageIDs,
+      // The authorities the storage updates replace, shown for review before anything is sent.
+      changes,
+      giftChanges: gift.changes,
+      storageUpdates: updates.length,
       updates: [
         ...updates,
+        ...gift.updates,
         await api.native.verusid.identity.prepare_identity_update_request(coin, detail, true),
       ],
+      fundingOf: (updateFees: Map<string, bigint> | null) =>
+        fundingOf(request, storageIDs, updateFees),
     };
   };
 
@@ -130,22 +166,55 @@ export default (api: any) => {
     storageIDs: existing!.storageIdentities.map(storage => storage.identityID),
   });
 
+  // Names the identities the request offers, so the review can list them like Verus Mobile.
+  const offersOf = async (request: GenericRequest) => {
+    const offers = [];
+    for (const offer of identityOffersOf(request)) {
+      offers.push({...offer, name: await nameOf(offer.identityID)});
+    }
+
+    return offers.length > 0 ? {offers} : {};
+  };
+
+  // Storage is picked first when it is required, or when a new instance has shared storage to keep.
+  const storageComesFirst = async (coin: string, request: GenericRequest, identityID: string) =>
+    requiresSharedStorage(request) ||
+    (allowsSharedStorage(request) && (await sharedOf(coin, request, identityID)).length > 0);
+
   api.native.verusid.generic.preview_app_authorization = async (
     coin: string,
     request: GenericRequest,
     identityID: string,
-    selected: string[] = []
+    storage: unknown = []
   ) => {
+    const selected = storageChoicesOf(storage);
     const state = await approvalStateOf(coin, request, identityID);
     if (state.existing != null) return {approved: true};
-    if (selected.length === 0 && requiresSharedStorage(request)) return {approved: false};
 
-    const {updates} = await approvalUpdatesOf(coin, request, state, selected);
+    const offers = await offersOf(request);
+    if (selected.length === 0 && (await storageComesFirst(coin, request, identityID))) {
+      return {approved: false, ...offers};
+    }
+
+    const plan = await approvalUpdatesOf(coin, request, state, selected);
+    const {summary, payment} = await identityUpdatesFees(api, coin, plan.updates, plan.fundingOf);
 
     return {
       approved: false,
-      storageUpdates: updates.length - 1,
-      ...(await identityUpdatesFees(api, coin, updates)).summary,
+      storageUpdates: plan.storageUpdates,
+      // The authorities this approval replaces on storage, which the user has to acknowledge.
+      ...(plan.changes.length > 0 ? {authorityChanges: plan.changes} : {}),
+      ...(plan.giftChanges.length > 0 ? {giftChanges: plan.giftChanges} : {}),
+      ...(payment != null ? {storageFunding: payment.rows} : {}),
+      ...offers,
+      ...(hasAuthorizationGift(request)
+        ? {
+            funded:
+              (await settled(request)) &&
+              (await walletCanPay(api, coin, summary, payment?.totalSats)),
+          }
+        : {}),
+      ...summary,
     };
   };
 
@@ -154,15 +223,26 @@ export default (api: any) => {
     request: GenericRequest,
     identityID: string,
     approvedNetworkFee: unknown,
-    selected: string[] = []
+    storage: unknown = [],
+    approvedFunding: unknown = []
   ) => {
+    const selected = storageChoicesOf(storage);
     const state = await approvalStateOf(coin, request, identityID);
     if (state.existing != null) return approvedAnswer(state);
 
-    const {grantID, storageIDs, updates} = await approvalUpdatesOf(coin, request, state, selected);
-    const txid = await sendIdentityUpdates(api, coin, updates, approvedNetworkFee, 'update');
+    const plan = await approvalUpdatesOf(coin, request, state, selected);
+    const {grantID, storageIDs} = plan;
+    const {txid, payment} = await sendUpdatesWithPayment(
+      api,
+      coin,
+      plan.updates,
+      approvedNetworkFee,
+      'update',
+      async updateFees => assertApprovedFunding(approvedFunding, await plan.fundingOf(updateFees))
+    );
+    const fundingProblem = await payment?.send().then(() => null, messageOf);
 
-    return {grantID, txid, storageIDs};
+    return {grantID, txid, storageIDs, ...(fundingProblem != null ? {fundingProblem} : {})};
   };
 
   const pendingApprovalRequest = (requestHash: unknown): GenericRequest => {
@@ -178,18 +258,30 @@ export default (api: any) => {
     api,
     '/native/verusid/generic/app_answerers',
     {subject: 'app authorization'},
-    async ({chainTicker, requestHash, identities}) => {
+    async ({chainTicker, requestHash, identities, gifted}) => {
       if (!Array.isArray(identities) || identities.some(id => typeof id !== 'string')) {
         throw new Error('Identities must be a list of identity addresses.');
       }
 
-      const {answerers: allowed, notice} = await answerers(
+      const {
+        answerers: allowed,
+        notice,
+        preferred,
+        connected,
+      } = await answerers(
         chainTicker,
         api.genericRequestUi.pendingRequestByHash(requestHash),
-        identities
+        identities,
+        Array.isArray(gifted) ? gifted.filter(id => typeof id === 'string') : []
       );
 
-      return {identities: allowed === 'any' ? null : allowed, notice};
+      // preferred is the identity the picker starts on, when Desktop proposes one.
+      return {
+        identities: allowed === 'any' ? null : allowed,
+        notice,
+        preferred: preferred ?? null,
+        ...(connected != null ? {connected} : {}),
+      };
     }
   );
 
@@ -212,12 +304,12 @@ export default (api: any) => {
     api,
     '/native/verusid/generic/preview_app_authorization',
     {subject: 'app authorization'},
-    ({chainTicker, requestHash, identity, storageIDs}) =>
+    ({chainTicker, requestHash, identity, storage}) =>
       api.native.verusid.generic.preview_app_authorization(
         chainTicker,
         pendingApprovalRequest(requestHash),
         identity,
-        storageIDsOf(storageIDs)
+        storage
       )
   );
 
@@ -237,7 +329,7 @@ export default (api: any) => {
     api,
     '/native/verusid/generic/approve_app_authorization',
     {subject: 'app authorization'},
-    ({chainTicker, requestHash, identity, networkFee, storageIDs}, req) =>
+    ({chainTicker, requestHash, identity, networkFee, storage, storageFunding}, req) =>
       withClaim(
         () =>
           api.genericRequestUi.beginCallerDetail(req, 'app-authorization', requestHash, identity),
@@ -247,7 +339,8 @@ export default (api: any) => {
             claim.request,
             identity,
             networkFee,
-            storageIDsOf(storageIDs)
+            storage,
+            storageFunding
           )
       )
   );

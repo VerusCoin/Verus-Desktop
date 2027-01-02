@@ -6,6 +6,7 @@ import {controlChecks} from './control';
 import {identityChecks} from './identities';
 import {recordChecks} from './records';
 
+export {fullNameOf} from './identities';
 export {answerersNotice, NO_CURRENT_APP_APPROVAL} from './messages';
 export type {AnswerersReason, AppAnswerers, StorageIdentity} from './messages';
 
@@ -17,7 +18,7 @@ export const appAuthorizationChecks = (api: any) => {
   const approval = approvalChecks(identities, control, records);
   const answer = answererChecks(api, identities, control, approval);
 
-  const {revisionOf, delegateOf} = identities;
+  const {revisionOf, nameOf, delegateOf} = identities;
   const {walletKeysOf, authorityControlled, storageControlled, assertUserMayAct} = control;
   const {connectionsOf, pendingChangesOf} = records;
   const {currentApproval, delegatedUntil, assertHandshakeAdmitted, assertDelegatorGrant} = approval;
@@ -26,6 +27,7 @@ export const appAuthorizationChecks = (api: any) => {
 
   return {
     revisionOf,
+    nameOf,
     walletKeysOf,
     authorityControlled,
     delegateOf,

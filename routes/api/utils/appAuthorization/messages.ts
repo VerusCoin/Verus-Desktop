@@ -11,6 +11,8 @@ export const NO_APPROVER =
   'No identity in this wallet can approve this app. It needs an identity with a private address whose signing keys are all in this wallet.';
 export const NO_PRIVATE_ADDRESS =
   'Identity must have a z-address (private address) to store encrypted credentials.';
+export const PRIVATE_KEY_MISSING =
+  'This wallet does not hold the key of the identity’s private address (z-address).';
 export const NO_PRIVATE_IDENTITY =
   'No identity in this wallet has a private address, which this request needs.';
 export const STORAGE_CHANGED =
@@ -25,6 +27,12 @@ export class NoPrivateAddressError extends Error {
   }
 }
 
+export class PrivateKeyMissingError extends Error {
+  constructor() {
+    super(PRIVATE_KEY_MISSING);
+  }
+}
+
 export type AppAnswerers = 'any' | string[];
 
 export interface StorageIdentity {
@@ -34,11 +42,19 @@ export interface StorageIdentity {
 
 export type AnswerersReason = 'named' | 'delegated' | 'handshake' | 'private';
 
+const others = (count: number, one: string, many: string): string | null =>
+  count === 0
+    ? null
+    : count === 1
+      ? `1 other identity ${one}`
+      : `${count} other identities ${many}`;
+
 export const answerersNotice = (
   reason: AnswerersReason,
   names: string[],
   withoutPrivateAddress: number,
-  sharesStorage = false
+  sharesStorage = false,
+  withoutPrivateKey = 0
 ): string | null => {
   const [only] = names;
   const reasons: Record<AnswerersReason, string | null> = {
@@ -53,14 +69,17 @@ export const answerersNotice = (
     handshake: names.length === 1 ? `Only ${only} can approve this app from this wallet.` : null,
     private: null,
   };
-  const missing =
-    withoutPrivateAddress === 0
-      ? null
-      : withoutPrivateAddress === 1
-        ? '1 other identity has no private address, which this request needs.'
-        : `${withoutPrivateAddress} other identities have no private address, ` +
-          'which this request needs.';
-  const notice = [reasons[reason], missing, sharesStorage ? STORAGE_SHARED : null]
+  const missing = others(
+    withoutPrivateAddress,
+    'has no private address, which this request needs.',
+    'have no private address, which this request needs.'
+  );
+  const foreign = others(
+    withoutPrivateKey,
+    'has a private address whose key is not in this wallet.',
+    'have a private address whose key is not in this wallet.'
+  );
+  const notice = [reasons[reason], missing, foreign, sharesStorage ? STORAGE_SHARED : null]
     .filter(part => part != null)
     .join(' ');
 

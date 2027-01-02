@@ -15,7 +15,7 @@ import {
 import {assertAnswerer} from '../genericRequest';
 
 import {IdentityChecks} from './identities';
-import {NoPrivateAddressError} from './messages';
+import {NoPrivateAddressError, PrivateKeyMissingError} from './messages';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('../constants/dev_options');
@@ -142,6 +142,12 @@ export const controlChecks = (api: any, {revisionOf, delegateOf}: IdentityChecks
     return sameRevision(current, await revisionOf(storageID));
   };
 
+  const holdsPrivateKey = async (coin: string, user: IdentityRevision): Promise<boolean> => {
+    const address = (user.identity as {privateaddress?: string}).privateaddress;
+
+    return (await api.native.validate_address(coin, address))?.ismine === true;
+  };
+
   const signerIsSelfControlled = async (coin: string, request: GenericRequest): Promise<boolean> => {
     const {signed, current} = await delegateOf(request);
 
@@ -154,6 +160,7 @@ export const controlChecks = (api: any, {revisionOf, delegateOf}: IdentityChecks
     user: IdentityRevision
   ): Promise<IdentityRevision> => {
     if (!hasPrivateAddress(user)) throw new NoPrivateAddressError();
+    if (!(await holdsPrivateKey(coin, user))) throw new PrivateKeyMissingError();
     if (
       user.status !== 'active' ||
       user.blockheight < 1 ||
@@ -183,6 +190,7 @@ export const controlChecks = (api: any, {revisionOf, delegateOf}: IdentityChecks
     controls,
     authorityControlled,
     storageControlled,
+    holdsPrivateKey,
     signerIsSelfControlled,
     assertMayAct,
     assertUserMayAct,
