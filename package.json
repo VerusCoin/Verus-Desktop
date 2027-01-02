@@ -88,7 +88,7 @@
     "verus-wallet-endpoints": "git+https://github.com/VerusCoin/verus-wallet-endpoints.git#bb461a671c06aa1dcacca813eefb768b0ee7e91e",
     "verusd-rpc-ts-client": "git+https://github.com/VerusCoin/verusd-rpc-ts-client.git#9bb548138948b2694fcf329f46bb702c0a2bae15",
     "verusid-ts-client": "git+https://github.com/VerusCoin/verusid-ts-client.git#249b42de8da823318e8b20a4eaf515f9e8e3e68b",
-    "verus_bridgekeeper": "git+https://github.com/VerusCoin/verusbridgekeeper.git#74505c1f0df63b4ebd2a48e0fa4a63423f618689",
+    "verus_bridgekeeper": "git+https://github.com/VerusCoin/verusbridgekeeper.git#b2a854197e3f5ada5ec3f2b4c600ef82ae3aaeda",
     "wif": "2.0.6"
   },
   "devDependencies": {
